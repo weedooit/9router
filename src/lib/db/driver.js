@@ -1,4 +1,5 @@
 import { ensureDirs, DATA_FILE } from "./paths.js";
+import { startChatRecoveryCleanup } from "./repos/chatRecoveryRepo.js";
 import { stripNullBytes } from "./helpers/nullBytes.js";
 
 // Use global to survive Next.js dev hot-reload (module state resets on reload)
@@ -101,6 +102,7 @@ async function initAdapter() {
 
   const { runMigrationOnce } = await import("./migrate.js");
   await runMigrationOnce(adapter);
+  startChatRecoveryCleanup(adapter);
   return adapter;
 }
 

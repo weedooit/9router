@@ -1507,6 +1507,28 @@ Content-Type: application/json
 }
 ```
 
+#### Recovering a non-streaming completion
+
+Set `NINEROUTER_CHAT_RECOVERY_KEY` to a persistent, independently generated 32-byte secret encoded as 64 hexadecimal characters. All gateway processes serving the application must use the same secret and native SQLite database. Keep the secret outside the database. Changing it makes previously encrypted results unreadable. The asynchronous sql.js fallback returns HTTP 503 for recoverable calls.
+
+Send `POST /v1/chat/completions` with an active application bearer key, an `Idempotency-Key` header and a JSON body with `stream: false` (the default for recoverable requests). Use a unique opaque identifier of 1–128 letters, digits, dots, colons, underscores or hyphens. The request uses the standard JSON chat format. Following a connection loss, send **GET /v1/chat/completions/recovery** with the same bearer and identifier, without the document or a request body.
+
+Both routes return `Cache-Control: no-store` and `X-9Router-Recovery: v1` on recovery protocol responses.
+
+| HTTP status | X-9Router-Recovery-State | Client behavior |
+| --- | --- | --- |
+| Original status | `completed` | Consume the original response bytes. A completed upstream error retains its original HTTP status. |
+| 202 | `pending` | Poll GET after the delay in `Retry-After`. |
+| 404 | `recovery_not_found` | No entry is visible to this key. After an uncertain send, retain the identifier for checking and reconciliation. |
+| 409 | `idempotency_conflict` | The same key and identifier were used with different request parameters. |
+| 409 | `recovery_indeterminate` | The gateway cannot supply the original outcome. Reconcile before authorizing a new generation. |
+| 410 | `recovery_expired` | The stored response expired. |
+| 400 / 401 / 403 / 503 | Protocol error | Check the request, active application key, model access or gateway configuration. |
+
+The gateway claims the identifier on disk before starting its normal inference handler. Concurrent submissions share that claim. An uncertain send should be followed only by GET, including after an unknown entry, an outage or a database restore. A gateway crash between provider dispatch and saving the response can leave a claim pending for 15 minutes, then indeterminate. A running request can still complete within the retention window. Provider-specific routing, fallback and retries during the initial execution continue to follow the configured inference policy.
+
+Encrypted results up to 4 MiB are available for 24 hours from the claim. An identifier remains reserved for 30 days from the claim. The gateway purges expired payloads at startup and at one-minute intervals and excludes this table from its schema safety backups. Usage retains token counts and the application key's internal ID. The recovery operation excludes prompt, document and response bodies from its request detail and debug logs.
+
 ### List Models
 
 ```bash

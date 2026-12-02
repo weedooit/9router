@@ -1,3 +1,4 @@
+import { privateInference } from "./privateInference.js";
 import { EventEmitter } from "events";
 import { CONSOLE_LOG_CONFIG } from "@/shared/constants/config.js";
 
@@ -86,6 +87,8 @@ export function initConsoleLogCapture() {
   for (const level of consoleLevels) {
     state.originals[level] = console[level];
     console[level] = (...args) => {
+      // Upstream errors and debug output can echo private document content.
+      if (privateInference.getStore()) return;
       appendLine(toLogLine(level, args));
       state.originals[level](...args);
     };

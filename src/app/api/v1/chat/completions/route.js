@@ -1,3 +1,4 @@
+import { submitRecoverableChat } from "@/sse/handlers/chatRecovery.js";
 import { handleChat } from "@/sse/handlers/chat.js";
 import { initTranslators } from "open-sse/translator/index.js";
 
@@ -26,10 +27,8 @@ export async function OPTIONS() {
   });
 }
 
-export async function POST(request) {  
-  // Fallback to local handling
+export async function POST(request) {
   await ensureInitialized();
-  
-  return await handleChat(request);
+  if (request.headers.has("Idempotency-Key")) return submitRecoverableChat(request, handleChat);
+  return handleChat(request);
 }
-

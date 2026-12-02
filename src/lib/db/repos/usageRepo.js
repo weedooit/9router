@@ -1,4 +1,5 @@
 import { EventEmitter } from "events";
+import { privateInference } from "@/lib/privateInference.js";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { getMeta, setMeta } from "../helpers/metaStore.js";
@@ -252,6 +253,8 @@ export async function getActiveRequests() {
 }
 
 export async function saveRequestUsage(entry) {
+  const keyId = privateInference.getStore();
+  if (keyId) entry = { ...entry, apiKey: `id:${keyId}` };
   try {
     const db = await getAdapter();
 
@@ -385,7 +388,9 @@ export async function getUsageStats(period = "all") {
   try { allApiKeys = await getApiKeys(); } catch {}
   const apiKeyMap = {};
   for (const k of allApiKeys) {
-    if (k.key) apiKeyMap[k.key.trim()] = { name: k.name, id: k.id, createdAt: k.createdAt };
+    const info = { name: k.name, id: k.id, createdAt: k.createdAt };
+    if (k.key) apiKeyMap[k.key.trim()] = info;
+    apiKeyMap[`id:${k.id}`] = info;
   }
 
   // recentRequests from live history (last 100 entries enough for 20 deduped)
