@@ -1,11 +1,17 @@
 import fs from "fs";
 import path from "path";
 import { PXPIPE_DIR } from "./install.js";
+import { privateInference } from "@/lib/privateInference.js";
 
 const EVENTS_FILE = path.join(PXPIPE_DIR, "events.jsonl");
 const ROTATED_FILE = path.join(PXPIPE_DIR, "events.jsonl.1");
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const PRIVATE_REASONS = new Set(["applied", "disabled", "not_installed", "missing_body", "unsupported_format", "below_threshold", "timeout", "passthrough", "transform_error"]);
+const NUMERIC_METRICS = [
+  "originalChars", "compressedBodyChars", "imagedChars", "imageCount", "imageBytes", "threshold",
+  "tokensBeforeEst", "tokensAfterEst", "tokensSavedEst", "savedPct", "durationMs",
+];
 
 function ensureDir() {
   if (!fs.existsSync(PXPIPE_DIR)) fs.mkdirSync(PXPIPE_DIR, { recursive: true });
@@ -14,6 +20,18 @@ function ensureDir() {
 // Fire-and-forget: stats must never break the request path.
 export function appendPxpipeEvent(event) {
   try {
+    if (privateInference.getStore()) {
+      // Plugin reasons, error details and unexpected fields may echo the document.
+      const summary = {
+        provider: event.provider, model: event.model, applied: event.applied === true,
+        reason: PRIVATE_REASONS.has(event.reason) ? event.reason : "skipped",
+      };
+      if (typeof event.cacheOwnsControl === "boolean") summary.cacheOwnsControl = event.cacheOwnsControl;
+      for (const field of NUMERIC_METRICS) {
+        if (Number.isFinite(event[field])) summary[field] = event[field];
+      }
+      event = summary;
+    }
     ensureDir();
     try {
       const stat = fs.statSync(EVENTS_FILE);

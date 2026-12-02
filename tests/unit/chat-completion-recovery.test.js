@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
@@ -95,6 +95,50 @@ describe("recoverable Chat Completions", () => {
     expect(two.headers.get("X-9Router-Recovery-State")).toBe("completed");
     expect(await one.text()).toBe(await two.text());
     expect(dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains fallback timing without sharing private upstream errors with another request or backup", async () => {
+    const { getProviderCredentials, markAccountUnavailable } = await import("@/sse/services/auth.js");
+    const { createProviderConnection, getProviderConnectionById } = await import("@/lib/db/repos/connectionsRepo.js");
+    const { backupDbLite } = await import("@/lib/db/backup.js");
+    const connection = await createProviderConnection({ provider: "github", authType: "apikey", name: "test" });
+    const marker = "invoice-private-fixture-314";
+    const providerError = `You've reached your additional usage limit for your plan: ${marker}`;
+    const dispatch = vi.fn(async () => {
+      const fallback = await markAccountUnavailable(connection.id, 402, providerError, "github", "test");
+      expect(fallback.shouldFallback).toBe(true);
+      return new Response(JSON.stringify({ error: providerError }), { status: 402, headers: { "Content-Type": "application/json" } });
+    });
+    const response = await submit(request("POST"), dispatch);
+    expect(response.status).toBe(402);
+    expect(await (await recover(request("GET"))).json()).toEqual({ error: providerError });
+    const stored = await getProviderConnectionById(connection.id);
+    expect(stored).toMatchObject({ testStatus: "unavailable", errorCode: 402, lastError: "Provider error" });
+    expect(Date.parse(stored.modelLock___all)).toBeGreaterThan(Date.now());
+    const next = await getProviderCredentials("github", null, "test");
+    expect(next).toMatchObject({ allRateLimited: true, lastError: "Provider error" });
+    expect(readFileSync(backupDbLite(db, tempDir)).includes(Buffer.from(marker))).toBe(false);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+
+    await markAccountUnavailable(connection.id, 502, "ordinary provider failure", "github", "test");
+    expect((await getProviderConnectionById(connection.id)).lastError).toBe("ordinary provider failure");
+  });
+
+  it("keeps PXPIPE metrics while excluding free-form plugin output on private requests", async () => {
+    const { appendPxpipeEvent, readPxpipeEvents, getPxpipeStats } = await import("@/lib/pxpipe/events.js");
+    const marker = "invoice-private-plugin-fixture";
+    await submit(request("POST"), async () => {
+      appendPxpipeEvent({ provider: "openai", model: "test", applied: false, reason: marker, detail: marker, durationMs: 17, originalChars: marker });
+      appendPxpipeEvent({ applied: false, reason: "transform_error", detail: marker });
+      appendPxpipeEvent({ applied: true, reason: "applied", tokensBeforeEst: 40, tokensAfterEst: 10, tokensSavedEst: 30 });
+      return result();
+    });
+    await vi.waitFor(() => expect(readPxpipeEvents()).toHaveLength(3));
+    expect(getPxpipeStats().windows.all).toMatchObject({ requests: 3, compressed: 1, bypassed: 1, errors: 1, tokensSavedEst: 30 });
+    expect(readPxpipeEvents()).toContainEqual(expect.objectContaining({ applied: false, reason: "skipped", durationMs: 17 }));
+    expect(readFileSync(path.join(tempDir, "pxpipe", "events.jsonl"), "utf8")).not.toContain(marker);
+    appendPxpipeEvent({ applied: false, reason: "ordinary", detail: "ordinary plugin message" });
+    await vi.waitFor(() => expect(readPxpipeEvents()).toEqual(expect.arrayContaining([expect.objectContaining({ detail: "ordinary plugin message" })])));
   });
 
   it("rechecks current key activity and model access before reading confidential output", async () => {

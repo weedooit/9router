@@ -1,4 +1,5 @@
 import { EventEmitter } from "events";
+import { createHash } from "node:crypto";
 import { privateInference } from "@/lib/privateInference.js";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
@@ -10,6 +11,35 @@ function maskApiKey(key) {
   if (trimmed.length <= 12) return trimmed.charAt(0) + "***";
   // Keep the tail: keys sharing a machine-id prefix (team keys) must not collide.
   return trimmed.slice(0, 8) + "***" + trimmed.slice(-4);
+}
+
+// Older usage rows contain the bearer. Private requests record only the key ID.
+// Resolve both to one display identity without returning credentials as object keys.
+function usageKeyLookup(db) {
+  const keys = new Map();
+  const local = { apiKeyKey: "local-no-key", apiKeyMasked: null, keyName: "Local (No API Key)" };
+  for (const { id, key, name } of db.all("SELECT id, key, name FROM apiKeys")) {
+    const apiKeyKey = `id:${id}`;
+    const apiKeyMasked = maskApiKey(key);
+    const info = { apiKeyKey, apiKeyMasked, keyName: name || apiKeyMasked };
+    keys.set(key.trim(), info);
+    keys.set(apiKeyKey, info);
+  }
+  return (value) => {
+    const stored = typeof value === "string" ? value.trim() : "";
+    if (!stored) return local;
+    if (!keys.has(stored)) {
+      // Deleted and legacy keys can share a display mask. Keep their counters distinct.
+      const apiKeyMasked = maskApiKey(stored);
+      const digest = createHash("sha256").update(stored).digest("hex");
+      keys.set(stored, { apiKeyKey: `legacy:${digest}`, apiKeyMasked, keyName: apiKeyMasked });
+    }
+    return keys.get(stored);
+  };
+}
+
+function usageKeyBucket(keyInfo, model, provider) {
+  return `${keyInfo.apiKeyKey}|${model}|${provider || "unknown"}`;
 }
 
 const PENDING_TIMEOUT_MS = 60 * 1000;
@@ -332,6 +362,7 @@ export async function saveRequestUsage(entry) {
 
 export async function getUsageHistory(filter = {}) {
   const db = await getAdapter();
+  const getKeyInfo = usageKeyLookup(db);
   const conds = [];
   const params = [];
 
@@ -345,7 +376,7 @@ export async function getUsageHistory(filter = {}) {
 
   return rows.map((r) => ({
     timestamp: r.timestamp, provider: r.provider, model: r.model,
-    connectionId: r.connectionId, apiKeyMasked: maskApiKey(r.apiKey), endpoint: r.endpoint,
+    connectionId: r.connectionId, apiKeyMasked: getKeyInfo(r.apiKey).apiKeyMasked, endpoint: r.endpoint,
     cost: r.cost, status: r.status, tokens: parseJson(r.tokens, {}),
     ...(r.endpoint === "/v1/ocr" ? { ocr: parseJson(r.meta, {})?.ocr ?? null } : {}),
   }));
@@ -364,9 +395,8 @@ function loadDaysInRange(adapter, maxDays) {
 export async function getUsageStats(period = "all") {
   const db = await getAdapter();
 
-  const [{ getProviderConnections }, { getApiKeys }, { getProviderNodes }] = await Promise.all([
+  const [{ getProviderConnections }, { getProviderNodes }] = await Promise.all([
     import("./connectionsRepo.js"),
-    import("./apiKeysRepo.js"),
     import("./nodesRepo.js"),
   ]);
 
@@ -384,14 +414,7 @@ export async function getUsageStats(period = "all") {
   const { listOcrProviders } = await import("@/lib/ocr/providers.js");
   for (const p of await listOcrProviders()) providerNodeNameMap[p.id] = p.name;
 
-  let allApiKeys = [];
-  try { allApiKeys = await getApiKeys(); } catch {}
-  const apiKeyMap = {};
-  for (const k of allApiKeys) {
-    const info = { name: k.name, id: k.id, createdAt: k.createdAt };
-    if (k.key) apiKeyMap[k.key.trim()] = info;
-    apiKeyMap[`id:${k.id}`] = info;
-  }
+  const getKeyInfo = usageKeyLookup(db);
 
   // recentRequests from live history (last 100 entries enough for 20 deduped)
   const recentRows = db.all(`SELECT timestamp, provider, model, tokens, status, endpoint, meta FROM usageHistory ORDER BY id DESC LIMIT 100`);
@@ -517,17 +540,14 @@ export async function getUsageStats(period = "all") {
         if (dateKey > (stats.byAccount[accountKey].lastUsed || "")) stats.byAccount[accountKey].lastUsed = dateKey;
       }
 
-      for (const [akKey, ak] of Object.entries(day.byApiKey || {})) {
+      for (const ak of Object.values(day.byApiKey || {})) {
         const rawModel = ak.rawModel || "";
         const provider = ak.provider || "";
         const providerDisplayName = providerNodeNameMap[provider] || provider;
-        const apiKeyVal = ak.apiKey ? ak.apiKey.trim() : null;
-        const keyInfo = apiKeyVal ? apiKeyMap[apiKeyVal] : null;
-        const apiKeyMasked = maskApiKey(apiKeyVal);
-        const keyName = keyInfo?.name || (apiKeyVal ? (apiKeyMasked || apiKeyVal.slice(0, 8) + "...") : "Local (No API Key)");
-        const apiKeyKey = apiKeyMasked || "local-no-key";
+        const keyInfo = getKeyInfo(ak.apiKey);
+        const akKey = usageKeyBucket(keyInfo, rawModel, provider);
         if (!stats.byApiKey[akKey]) {
-          stats.byApiKey[akKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel, provider: providerDisplayName, apiKeyMasked, keyName, apiKeyKey, lastUsed: dateKey };
+          stats.byApiKey[akKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel, provider: providerDisplayName, ...keyInfo, lastUsed: dateKey };
         }
         stats.byApiKey[akKey].requests += ak.requests || 0;
         stats.byApiKey[akKey].promptTokens += ak.promptTokens || 0;
@@ -578,9 +598,7 @@ export async function getUsageStats(period = "all") {
         if (stats.byAccount[accountKey] && new Date(ts) > new Date(stats.byAccount[accountKey].lastUsed)) stats.byAccount[accountKey].lastUsed = ts;
       }
 
-      const apiKeyKey = (e.apiKey && typeof e.apiKey === "string")
-        ? `${e.apiKey}|${e.model}|${e.provider || "unknown"}`
-        : "local-no-key";
+      const apiKeyKey = usageKeyBucket(getKeyInfo(e.apiKey), e.model, e.provider);
       if (stats.byApiKey[apiKeyKey] && new Date(ts) > new Date(stats.byApiKey[apiKeyKey].lastUsed)) stats.byApiKey[apiKeyKey].lastUsed = ts;
 
       const endpoint = e.endpoint || "Unknown";
@@ -648,15 +666,10 @@ export async function getUsageStats(period = "all") {
       }
 
       if (r.apiKey && typeof r.apiKey === "string") {
-        const apiKeyVal = r.apiKey.trim();
-        const keyInfo = apiKeyMap[apiKeyVal];
-        const apiKeyMasked = maskApiKey(apiKeyVal);
-        const keyName = keyInfo?.name || apiKeyMasked || r.apiKey.slice(0, 8) + "...";
-        // Key by the FULL api key (same as the daily rollup + lastUsed overlay)
-        // — masking here collided all keys sharing a prefix into one bucket.
-        const akKey = `${r.apiKey}|${r.model}|${r.provider || "unknown"}`;
+        const keyInfo = getKeyInfo(r.apiKey);
+        const akKey = usageKeyBucket(keyInfo, r.model, r.provider);
         if (!stats.byApiKey[akKey]) {
-          stats.byApiKey[akKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel: r.model, provider: providerDisplayName, apiKeyMasked, keyName, apiKeyKey: apiKeyMasked, lastUsed: r.timestamp };
+          stats.byApiKey[akKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel: r.model, provider: providerDisplayName, ...keyInfo, lastUsed: r.timestamp };
         }
         const ake = stats.byApiKey[akKey];
         ake.requests++; ake.promptTokens += promptTokens; ake.completionTokens += completionTokens; ake.cachedTokens += cachedTokens; ake.cost += entryCost;
