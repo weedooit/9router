@@ -9,6 +9,7 @@ import socket
 import socketserver
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 STATE = Path.home() / ".local/share/weedoo-qwen4"
@@ -17,7 +18,10 @@ MODEL_ID = re.compile(r"[a-z0-9][a-z0-9._:-]{0,79}", re.ASCII)
 ENDPOINT = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,127}", re.ASCII)
 GOOGLE_URL = re.compile(r"https://accounts\.google\.com/o/oauth2/[^\s\"'<>]+")
 LOCK = threading.Lock()
+STATUS_LOCK = threading.Lock()
 JOB = None
+SNAPSHOT = None
+SAMPLED = 0
 
 
 def command(*args, payload=None, timeout=28):
@@ -31,17 +35,8 @@ def command(*args, payload=None, timeout=28):
     return response.stdout
 
 
-def status():
-    with LOCK:
-        job = {key: value for key, value in (JOB or {}).items() if key != "process"}
-    # The legacy status command takes the operation lock. During a write, publish
-    # the catalog snapshot associated with the operation.
-    if job.get("running"):
-        return job["previous"] | {"operation": public_job(job)}
-    try:
-        output = command("status")
-    except ValueError:
-        return {"models": [], "active": None, "operation": {"running": True, "label": "Opération Colab en cours"}}
+def read_status(job):
+    output = command("status")
     fields = {}
     for line in output.splitlines():
         for key, prefix in (("models", "Modèles Colab : "), ("route", "Route 9Router : "),
@@ -62,6 +57,25 @@ def status():
     active = {"route": fields["route"], "context": int(fields["context"])} if "context" in fields else None
     return {"models": models, "active": active, "allocated": "[weedoo-qwen4-l4]" in output,
             "operation": public_job(job), "googleConnected": (STATE / "google-adc.json").is_file()}
+
+
+def status(force=False):
+    global SNAPSHOT, SAMPLED
+    with LOCK:
+        job = {key: value for key, value in (JOB or {}).items() if key != "process"}
+    if job.get("running"):
+        return job["previous"] | {"operation": public_job(job)}
+    with STATUS_LOCK:
+        if SNAPSHOT is not None and not force and time.monotonic() - SAMPLED < 2:
+            return SNAPSHOT | {"operation": public_job(job)}
+        try:
+            SNAPSHOT = read_status(job)
+            SAMPLED = time.monotonic()
+            return SNAPSHOT
+        except ValueError:
+            return (SNAPSHOT or {"models": [], "active": None}) | {
+                "operation": {"running": True, "label": "Opération Colab en cours"}
+            }
 
 
 def public_job(job):
@@ -88,6 +102,7 @@ def start_job(action, args, payload, previous):
 
 
 def follow_job(process, action):
+    global SAMPLED
     messages = {
         "Vérification 9Router": "Test de la route 9Router",
         "L4 actif": "Le modèle répond via 9Router.",
@@ -109,6 +124,7 @@ def follow_job(process, action):
     with LOCK:
         JOB.pop("authorization", None)
         JOB["running"] = False
+        SAMPLED = 0
         JOB["failed"] = code != 0
         if code:
             JOB["message"] = (JOB.get("message") if JOB.get("message", "").startswith("La liste")
@@ -116,6 +132,7 @@ def follow_job(process, action):
 
 
 def mutate(data):
+    global SAMPLED
     action = data.get("action")
     if action == "resume":
         with LOCK:
@@ -128,7 +145,7 @@ def mutate(data):
                 raise ValueError("L’opération est terminée.") from None
             JOB.pop("authorization")
         return {"accepted": True}
-    previous = status()
+    previous = status(force=True)
     if previous["operation"].get("running"):
         raise ValueError("Une opération Colab est déjà en cours.")
     if action == "add":
@@ -136,6 +153,7 @@ def mutate(data):
         result = command("add-model", payload=spec, timeout=65)
         if not result.startswith("Profil ajouté : "):
             raise RuntimeError("Le profil n’a pas été ajouté.")
+        SAMPLED = 0
         return {"accepted": True, "id": spec["id"]}
     if action == "start":
         model = next((model for model in previous["models"] if model["id"] == data.get("id")), None)
