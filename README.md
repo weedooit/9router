@@ -97,6 +97,8 @@ Claude Code/Codex/OpenClaw/Cursor/Cline Settings:
 
 **That's it!** Start coding with FREE AI models.
 
+**Weedoo Colab on Windows:** [Guide Modèles hébergés pour le HP](docs/modeles-heberges-hp.md)
+
 **Alternative: run from source (this repository):**
 
 This repository package is private (`9router-app`), so source/Docker execution is the expected local development path.

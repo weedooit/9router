@@ -2,6 +2,8 @@
 
 La page est accessible dans **Modèles hébergés** après connexion au
 tableau de bord 9Router. Une clé API d’inférence ne permet pas de piloter Colab.
+Pour démarrer un modèle depuis Windows et le tester dans OpenCode, consulte le
+[guide HP](../../docs/modeles-heberges-hp.md).
 
 ## Contrôleur privé
 
