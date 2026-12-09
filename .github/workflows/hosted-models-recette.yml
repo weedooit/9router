@@ -1,0 +1,36 @@
+name: Image 9Router recette
+
+on:
+  push:
+    branches: [codex/9router-modeles-heberges]
+  workflow_dispatch:
+
+concurrency:
+  group: hosted-models-recette-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    if: github.repository == 'weedooit/9router' && github.ref_name == 'codex/9router-modeles-heberges'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          platforms: linux/amd64
+          tags: ghcr.io/weedooit/9router-ocr:hosted-${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          build-args: APP_VERSION=0.5.123
+          outputs: type=docker,dest=/tmp/9router-recette.tar
+      - run: gzip -1 /tmp/9router-recette.tar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 9router-recette-${{ github.sha }}
+          path: /tmp/9router-recette.tar.gz
+          compression-level: 0
+          retention-days: 2
