@@ -5,6 +5,10 @@ on:
     branches: [codex/9router-modeles-heberges]
   workflow_dispatch:
 
+concurrency:
+  group: hosted-models-recette-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

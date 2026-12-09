@@ -2,13 +2,16 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import Badge from "@/shared/components/Badge";
+import Button from "@/shared/components/Button";
+import Card from "@/shared/components/Card";
+import Input from "@/shared/components/Input";
+import Modal from "@/shared/components/Modal";
+import Select from "@/shared/components/Select";
 
 const endpoint = "/api/hosted-models";
 const number = new Intl.NumberFormat("fr-FR");
-const section = "rounded-xl border border-border bg-surface p-5";
-const button = "inline-flex items-center justify-center rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-50";
-const primary = button + " bg-primary text-white hover:bg-primary/80";
-const input = "w-full rounded-lg border border-border bg-transparent px-3 py-2 text-sm";
+const linkStyle = "inline-flex items-center text-sm font-medium text-brand-600 hover:underline dark:text-brand-300";
 const contexts = [8192, 16384, 32768, 65536, 98304, 131072, 262144];
 
 async function request(url, options) {
@@ -82,32 +85,23 @@ function AddModel({ submit, busy }) {
     submit({ action: "add", repo, file: filename.trim(), name: values.get("name").trim(),
       id: values.get("id").trim(), context: Number(values.get("context")) });
   }}>
-    <label className="grid gap-1 text-sm">Dépôt Hugging Face ou lien du GGUF
-      <input required className={input} value={source} placeholder="auteur/dépôt" maxLength={512}
-        onChange={event => {
-          const value = event.target.value;
-          setSource(value);
-          const { file } = readSource(value);
-          if (file) setFilename(file);
-        }} />
-    </label>
-    <label className="grid gap-1 text-sm">Fichier GGUF
-      <input required className={input} value={filename} onChange={event => setFilename(event.target.value)}
-        placeholder="modele.Q4_K_M.gguf" maxLength={200} />
-    </label>
-    <label className="grid gap-1 text-sm">Nom affiché
-      <input required name="name" className={input} maxLength={100} />
-    </label>
-    <label className="grid gap-1 text-sm">Identifiant de route
-      <input required name="id" className={input} pattern="[a-z0-9][a-z0-9._:\\-]{0,79}"
-        placeholder="mon-modele" maxLength={80} title="Minuscules, chiffres, points, tirets et deux-points" />
-    </label>
-    <label className="grid gap-1 text-sm">Contexte demandé
-      <select name="context" className={input} defaultValue={8192}>
-        {contexts.map(context => <option key={context} value={context}>{labels(context, " tokens")}</option>)}
-      </select>
-    </label>
-    <div className="self-end"><button disabled={busy} className={primary}>Ajouter au catalogue</button></div>
+    <Input id="hosted-source" label="Dépôt Hugging Face ou lien du GGUF"
+      required value={source} placeholder="auteur/dépôt" maxLength={512}
+      onChange={event => {
+        const value = event.target.value;
+        setSource(value);
+        const { file } = readSource(value);
+        if (file) setFilename(file);
+      }} />
+    <Input id="hosted-file" label="Fichier GGUF" required value={filename}
+      onChange={event => setFilename(event.target.value)} placeholder="modele.Q4_K_M.gguf" maxLength={200} />
+    <Input id="hosted-name" label="Nom affiché" required name="name" maxLength={100} />
+    <Input id="hosted-id" label="Identifiant de route" required name="id"
+      pattern="[a-z0-9][a-z0-9._:\-]{0,79}" placeholder="mon-modele" maxLength={80}
+      title="Minuscules, chiffres, points, tirets et deux-points" />
+    <Select aria-label="Contexte demandé" label="Contexte demandé" name="context" defaultValue={8192}
+      options={contexts.map(value => ({ value, label: labels(value, " tokens") }))} />
+    <div className="self-end"><Button type="submit" disabled={busy}>Ajouter au catalogue</Button></div>
   </form>;
 }
 
@@ -118,32 +112,29 @@ function ModelCard({ model, active, busy, act, chooseTest }) {
   const context = selection ?? (ready ? active.context : model.context);
   const chosenCache = model.caches?.[context];
 
-  return <article className={section}>
+  return <Card role="article">
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div>
         <h3 className="text-base font-semibold">{model.name}</h3>
         <p className="mt-1 break-all text-xs text-text-muted">{model.route}</p>
       </div>
-      <span className={"rounded-full px-2.5 py-1 text-xs " + (ready ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300" : "bg-black/5 text-text-muted dark:bg-white/10")}>
-        {ready ? "Prêt · L4" : "Dans le catalogue"}
-      </span>
+      <Badge variant={ready ? "success" : "default"} dot>{ready ? "Prêt · L4" : "Dans le catalogue"}</Badge>
     </div>
     <p className="mt-3 text-sm">{ready ? "Contexte actif · " + labels(active.context, " tokens") : "Contexte par défaut · " + labels(model.context, " tokens")}</p>
     <div className="mt-3 flex flex-wrap gap-2">
-      <select aria-label={"Contexte pour " + model.name} className={input + " !w-auto"} value={context}
-        onChange={event => setSelection(Number(event.target.value))}>
-        {model.contexts.map(value => <option key={value} value={value}>{labels(value, " tokens")}</option>)}
-      </select>
-      {(!ready || context !== active.context) && <button className={primary} disabled={busy}
-        onClick={() => act({ action: "start", id: model.id, context })}>{ready ? "Appliquer le contexte" : "Démarrer sur le L4"}</button>}
-      {ready && <button className={button} disabled={busy} onClick={() => chooseTest(model)}>Tester en streaming</button>}
-      <button className={button} onClick={async () => {
+      <Select aria-label={"Contexte pour " + model.name} value={context}
+        onChange={event => setSelection(Number(event.target.value))}
+        options={model.contexts.map(value => ({ value, label: labels(value, " tokens") }))} />
+      {(!ready || context !== active.context) && <Button disabled={busy}
+        onClick={() => act({ action: "start", id: model.id, context })}>{ready ? "Appliquer le contexte" : "Démarrer sur le L4"}</Button>}
+      {ready && <Button variant="secondary" disabled={busy} onClick={() => chooseTest(model)}>Tester en streaming</Button>}
+      <Button variant="secondary" onClick={async () => {
         const config = opencode(model, ready ? active.context : model.context);
         setSnippet(config);
         await navigator.clipboard?.writeText(config).catch(() => {});
-      }}>Configuration OpenCode</button>
+      }}>Configuration OpenCode</Button>
     </div>
-    {snippet && <textarea className={input + " mt-3 font-mono"} aria-label="Configuration OpenCode" rows={8} readOnly value={snippet} />}
+    {snippet && <textarea className="mt-3 w-full rounded-lg bg-surface-2 p-3 font-mono text-xs text-text-main" aria-label="Configuration OpenCode" rows={8} readOnly value={snippet} />}
     <details className="mt-4 text-sm">
       <summary className="cursor-pointer font-medium">Avancé</summary>
       <dl className="mt-2 grid gap-1 break-all text-text-muted">
@@ -154,12 +145,12 @@ function ModelCard({ model, active, busy, act, chooseTest }) {
         <div>Appels d’outils · {model.tools ? "validés pour ce profil" : "non vérifiés"}</div>
       </dl>
       <div className="mt-3 flex flex-wrap gap-2">
-        <button className={button} disabled={busy} onClick={() => act({ action: "register", id: model.id })}>Inscrire dans 9Router</button>
-        <Link className={button} href="/dashboard/combos">Configurer un combo</Link>
-        <Link className={button} href="/dashboard/endpoint">Gérer les clés</Link>
+        <Button variant="secondary" disabled={busy} onClick={() => act({ action: "register", id: model.id })}>Inscrire dans 9Router</Button>
+        <Link className={linkStyle} href="/dashboard/combos">Configurer un combo</Link>
+        <Link className={linkStyle} href="/dashboard/endpoint">Gérer les clés</Link>
       </div>
     </details>
-  </article>;
+  </Card>;
 }
 
 export default function HostedModelsPage() {
@@ -240,35 +231,35 @@ export default function HostedModelsPage() {
   const activeModel = state?.models.find(model => model.route === state.active?.route);
   const machine = metrics?.vm;
 
-  return <main className="mx-auto max-w-6xl space-y-5 pb-8">
+  return <div className="mx-auto max-w-6xl space-y-5 pb-8">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 className="text-2xl font-semibold">Modèles hébergés</h1>
         <p className="mt-1 text-sm text-text-muted">Déploie tes modèles sur Colab et utilise-les avec l’API 9Router.</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Link href="/dashboard/providers" className={button}>Connecter un serveur</Link>
-        <button className={primary} disabled={!state || disabled}
-          onClick={() => setShowAdd(value => !value)}>{showAdd ? "Fermer l’ajout" : "Ajouter un modèle"}</button>
+        <Link href="/dashboard/providers" className={linkStyle}>Connecter un serveur</Link>
+        <Button disabled={!state || disabled}
+          onClick={() => setShowAdd(value => !value)}>{showAdd ? "Fermer l’ajout" : "Ajouter un modèle"}</Button>
       </div>
     </header>
     {error && <p role="alert" className="rounded-lg bg-red-500/10 p-3 text-sm text-red-600 dark:text-red-300">{error}</p>}
     {notice && <p role="status" className="rounded-lg bg-emerald-500/10 p-3 text-sm">{notice}</p>}
     {!state && !error && <p role="status">Lecture de l’état Colab…</p>}
-    {state?.googleConnected === false && <p className={section}>Le compte Google du contrôleur VPS doit être autorisé avant de démarrer Colab.</p>}
-    {operation?.label && <section className={section} aria-live="polite">
+    {state?.googleConnected === false && <Card>Le compte Google du contrôleur VPS doit être autorisé avant de démarrer Colab.</Card>}
+    {operation?.label && <Card aria-live="polite">
       <span className="font-medium">{operation.label}</span> {operation.message && <span>· {operation.message}</span>}
       {operation.authorization && <div className="mt-2 flex flex-wrap gap-2">
-        <a href={operation.authorization} target="_blank" rel="noreferrer" className={button}>Autoriser Drive dans Google</a>
-        <button className={button} disabled={busy} onClick={() => act({ action: "resume" })}>Reprendre après l’autorisation</button>
+        <a href={operation.authorization} target="_blank" rel="noreferrer" className={linkStyle}>Autoriser Drive dans Google</a>
+        <Button variant="secondary" disabled={busy} onClick={() => act({ action: "resume" })}>Reprendre après l’autorisation</Button>
       </div>}
-    </section>}
-    {showAdd && <section className={section}>
+    </Card>}
+    {showAdd && <Card>
       <h2 className="font-semibold">Ajouter un modèle Hugging Face</h2>
       <p className="mt-1 text-sm text-text-muted">Un fichier GGUF texte public. L’ajout enregistre le profil avant tout démarrage.</p>
       <AddModel submit={act} busy={disabled} />
-    </section>}
-    {state && <section className={section}>
+    </Card>}
+    {state && <Card>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="font-semibold">Session Colab</h2>
@@ -277,11 +268,11 @@ export default function HostedModelsPage() {
             : state.allocated ? "L4 alloué · aucun modèle prêt" : "Aucun modèle actif"}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button className={button} onClick={measure}>Actualiser les mesures</button>
-          {state.allocated && <button className={button} disabled={disabled}
-            onClick={() => setConfirmation({ action: "stop", confirmed: true })}>Arrêter le L4</button>}
-          {!!sessions?.length && <button className={button} disabled={disabled}
-            onClick={() => setConfirmation({ action: "stop-all", endpoints: sessions.map(session => session.endpoint) })}>Arrêter toutes les sessions</button>}
+          <Button variant="secondary" onClick={measure}>Actualiser les mesures</Button>
+          {state.allocated && <Button variant="secondary" disabled={disabled}
+            onClick={() => setConfirmation({ action: "stop", confirmed: true })}>Arrêter le L4</Button>}
+          {!!sessions?.length && <Button variant="secondary" disabled={disabled}
+            onClick={() => setConfirmation({ action: "stop-all", endpoints: sessions.map(session => session.endpoint) })}>Arrêter toutes les sessions</Button>}
         </div>
       </div>
       {metrics && <div className="mt-3 grid gap-2 text-sm sm:grid-cols-3">
@@ -295,28 +286,29 @@ export default function HostedModelsPage() {
         <div>Température GPU · {labels(machine?.gpu_celsius, " °C")}</div>
         <div>Mesuré à {new Date(metrics.sampled_at * 1000).toLocaleTimeString("fr-FR")}</div>
       </div>}
-    </section>}
-    {confirmation && <section className={section} role="alertdialog" aria-label="Confirmer l’arrêt des sessions">
-      <h2 className="font-semibold">{confirmation.action === "stop-all" ? "Arrêter toutes les sessions listées ?" : "Arrêter la session L4 ?"}</h2>
-      {confirmation.action === "stop-all" && <ul className="my-2 list-inside list-disc text-sm">
-        {sessions.map(session => <li key={session.endpoint}>{session.name} · {session.hardware} · {session.endpoint}</li>)}
+    </Card>}
+    <Modal isOpen={Boolean(confirmation)} onClose={() => setConfirmation(null)}
+      title={confirmation?.action === "stop-all" ? "Arrêter toutes les sessions listées ?" : "Arrêter la session L4 ?"}
+      footer={<>
+        <Button variant="ghost" onClick={() => setConfirmation(null)}>Annuler</Button>
+        <Button variant="danger" disabled={disabled} onClick={() => act(confirmation)}>Confirmer l’arrêt</Button>
+      </>}>
+      {confirmation?.action === "stop-all" && <ul className="mb-3 list-inside list-disc text-sm">
+        {sessions.filter(session => confirmation.endpoints.includes(session.endpoint)).map(session =>
+          <li key={session.endpoint}>{session.name} · {session.hardware} · {session.endpoint}</li>)}
       </ul>}
-      <p className="mt-1 text-sm">Les fichiers sur Google Drive restent disponibles.</p>
-      <div className="mt-3 flex gap-2">
-        <button className={button} onClick={() => setConfirmation(null)}>Annuler</button>
-        <button className={primary} disabled={disabled} onClick={() => act(confirmation)}>Confirmer l’arrêt</button>
-      </div>
-    </section>}
-    {testModel && <section className={section}>
+      <p className="text-sm text-text-muted">Les fichiers sur Google Drive restent disponibles.</p>
+    </Modal>
+    {testModel && <Card>
       <h2 className="font-semibold">Tester {testModel.name}</h2>
       <form onSubmit={test} className="mt-3 flex flex-wrap gap-2">
-        <input name="prompt" required maxLength={4000} className={input + " flex-1"} aria-label="Message de test"
+        <Input name="prompt" required maxLength={4000} className="flex-1" aria-label="Message de test"
           defaultValue="Quel est le satellite naturel de la Terre ? Réponds en deux mots." />
-        <button className={primary} disabled={testing || disabled}>Envoyer</button>
-        <button type="button" className={button} disabled={testing} onClick={() => setTestModel(null)}>Fermer</button>
+        <Button type="submit" disabled={testing || disabled}>Envoyer</Button>
+        <Button type="button" variant="secondary" disabled={testing} onClick={() => setTestModel(null)}>Fermer</Button>
       </form>
       {(testing || answer) && <p className="mt-3 whitespace-pre-wrap text-sm" aria-live="polite">{answer || "En attente de la réponse…"}</p>}
-    </section>}
+    </Card>}
     {!!state?.models.length && <section className="space-y-3">
       <h2 className="text-lg font-semibold">Catalogue Colab</h2>
       <div className="grid gap-3 lg:grid-cols-2">
@@ -324,5 +316,5 @@ export default function HostedModelsPage() {
           chooseTest={model => { setAnswer(""); setTestModel(model); }} />)}
       </div>
     </section>}
-  </main>;
+  </div>;
 }
