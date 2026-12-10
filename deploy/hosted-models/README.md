@@ -41,3 +41,23 @@ La première intégration réutilise l’autorisation Colab existante sur le VPS
 Si un démarrage nécessite une nouvelle autorisation Drive, la page expose
 le lien Google et l’action **Reprendre après l’autorisation**. Renouveler
 l’autorisation initiale du compte avec le programme existant si nécessaire.
+
+## Profils et performances
+
+**Modifier le profil** enregistre le GPU, la variante mémoire et les contextes
+du modèle sur le VPS. Chaque contexte a son propre cache KV et une limite de
+sortie pour la configuration OpenCode. Les fichiers et l’identifiant de route
+sont épinglés à l’import. Enregistrer un profil seul laisse la session en cours
+dans son état actuel.
+
+Sélectionne un contexte puis clique sur **Vérifier la compatibilité**. La page
+affiche les poids, le cache KV estimé si le GGUF fournit les métadonnées
+nécessaires, la VRAM de référence ou mesurée et les ressources disponibles.
+Une incompatibilité connue bloque le démarrage. Une estimation incertaine exige
+une mesure réelle. Le matériel disponible dépend du compte et de Colab.
+
+Clique sur **Mesurer les performances** après avoir appliqué le contexte.
+Le benchmark se fait en local sur la VM et enregistre la médiane de trois
+essais à 2 048 tokens d’entrée, ainsi que le pic de VRAM échantillonné pendant
+ces essais. Utilise **Tester en streaming** pour vérifier séparément 9Router.
+Le guide HP explique le parcours Windows.

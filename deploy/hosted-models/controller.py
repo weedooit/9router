@@ -31,6 +31,9 @@ def command(*args, payload=None, timeout=28):
         detail = response.stderr.strip()
         if detail.startswith("Une commande Qwen 4"):
             raise ValueError("Une opération Colab est déjà en cours.")
+        if detail.startswith(("Vérifie ", "Chaque contexte ", "Le contexte par défaut",
+                              "Le profil haute RAM", "Profil Colab introuvable.", "Ce contexte n’est")):
+            raise ValueError(detail)
         raise RuntimeError("Le contrôleur Colab ne peut pas terminer la lecture.")
     return response.stdout
 
@@ -44,17 +47,9 @@ def read_status(job):
             if line.startswith(prefix):
                 fields[key] = line.removeprefix(prefix)
     models = json.loads(fields.get("models", "[]"))
-    profiles = json.loads((STATE / "colab-models.json").read_text())
-    custom = STATE / "models.json"
-    if custom.is_file():
-        profiles += json.loads(custom.read_text())
-    by_id = {profile["id"]: profile for profile in profiles}
-    for model in models:
-        details = by_id.get(model["id"], {})
-        model.update(size=details.get("size"), revision=details.get("revision"),
-                     caches=details.get("context_presets", {}),
-                     tools=model["id"] == "qwen3.8-27b-abliterated-iq4-xs")
-    active = {"route": fields["route"], "context": int(fields["context"])} if "context" in fields else None
+    hardware = re.search(r"^\[weedoo-qwen4-l4\] .+ \| Hardware: ([^|]+?) \|", output, re.MULTILINE)
+    active = {"route": fields["route"], "context": int(fields["context"]),
+              "gpu": hardware[1] if hardware else None} if "context" in fields else None
     return {"models": models, "active": active, "allocated": "[weedoo-qwen4-l4]" in output,
             "operation": public_job(job), "googleConnected": (STATE / "google-adc.json").is_file()}
 
@@ -84,7 +79,8 @@ def public_job(job):
 
 def start_job(action, args, payload, previous):
     global JOB
-    labels = {"start": "Démarrage du modèle", "stop": "Arrêt du L4", "stop-all": "Arrêt des sessions Colab"}
+    labels = {"start": "Démarrage du modèle", "stop": "Arrêt du L4",
+              "stop-all": "Arrêt des sessions Colab", "benchmark": "Benchmark Colab"}
     with LOCK:
         if JOB and JOB["running"]:
             raise ValueError("Une opération Colab est déjà en cours.")
@@ -106,6 +102,12 @@ def follow_job(process, action):
     messages = {
         "Vérification 9Router": "Test de la route 9Router",
         "L4 actif": "Le modèle répond via 9Router.",
+        "Benchmark Colab": "Mesure de trois réponses avec une entrée fixe.",
+        "Benchmark terminé": "Mesures enregistrées.",
+        "Le modèle traite déjà": "Le modèle est occupé. Réessaie au repos.",
+        "Applique le réglage": "Applique le réglage de cache au moteur avant le benchmark.",
+        "Une session utilise": "Une session utilise un autre GPU. Arrête-la pour appliquer ce profil.",
+        "Ce profil demande": "Arrête la session standard pour appliquer le profil haute RAM.",
         "L4 arrêté": "Le L4 est arrêté.",
         "Arrêt demandé": "Arrêt des sessions sélectionnées",
         "Colab confirme": "Toutes les sessions sélectionnées sont arrêtées.",
@@ -127,7 +129,7 @@ def follow_job(process, action):
         SAMPLED = 0
         JOB["failed"] = code != 0
         if code:
-            JOB["message"] = (JOB.get("message") if JOB.get("message", "").startswith("La liste")
+            JOB["message"] = (JOB.get("message") if JOB.get("message", "").startswith(("La liste", "Le modèle est occupé", "Applique", "Une session", "Arrête la session"))
                               else "L’opération a échoué. Actualise l’état de la session avant de réessayer.")
 
 
@@ -148,6 +150,12 @@ def mutate(data):
     previous = status(force=True)
     if previous["operation"].get("running"):
         raise ValueError("Une opération Colab est déjà en cours.")
+    if action == "edit":
+        output = command("edit-model", payload=data)
+        if not output.startswith("Profil modifié : "):
+            raise RuntimeError("Le profil n’a pas été enregistré.")
+        SAMPLED = 0
+        return {"accepted": True, "id": data["id"]}
     if action == "add":
         spec = {key: data.get(key) for key in ("id", "name", "repo", "file", "context")}
         result = command("add-model", payload=spec, timeout=65)
@@ -155,12 +163,19 @@ def mutate(data):
             raise RuntimeError("Le profil n’a pas été ajouté.")
         SAMPLED = 0
         return {"accepted": True, "id": spec["id"]}
-    if action == "start":
+    if action in ("start", "preflight", "benchmark"):
         model = next((model for model in previous["models"] if model["id"] == data.get("id")), None)
         context = data.get("context")
         if not model or not MODEL_ID.fullmatch(model["id"]) or type(context) is not int or context not in model["contexts"]:
             raise ValueError("Sélectionne un modèle et un contexte pris en charge.")
-        start_job(action, ["--model", model["id"], "--context", str(context)], None, previous)
+        args = ["--model", model["id"], "--context", str(context)]
+        if action in ("start", "preflight"):
+            result = json.loads(command("preflight", *args, timeout=42))
+            if action == "preflight":
+                return result
+            if result["status"] == "blocked":
+                raise ValueError(" ".join(result["messages"]))
+        start_job(action, args, None, previous)
     elif action == "stop" and data.get("confirmed") is True:
         start_job(action, [], None, previous)
     elif action == "stop-all":

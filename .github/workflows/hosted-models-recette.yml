@@ -2,7 +2,7 @@ name: Image 9Router recette
 
 on:
   push:
-    branches: [codex/9router-modeles-heberges]
+    branches: [codex/9router-colab-profils]
   workflow_dispatch:
 
 concurrency:
@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   image:
-    if: github.repository == 'weedooit/9router' && github.ref_name == 'codex/9router-modeles-heberges'
+    if: github.repository == 'weedooit/9router' && github.ref_name == 'codex/9router-colab-profils'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:

@@ -91,7 +91,7 @@ export async function POST(request) {
     return send({ error: "Requête de gestion invalide." }, 403);
   }
   const data = await request.json().catch(() => null);
-  if (!data || !["add", "start", "stop", "stop-all", "resume", "test", "register"].includes(data.action)) {
+  if (!data || !["add", "start", "stop", "stop-all", "resume", "test", "register", "edit", "preflight", "benchmark"].includes(data.action)) {
     return send({ error: "Action inconnue." }, 400);
   }
   try {
