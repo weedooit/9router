@@ -12,7 +12,7 @@ const STRIP_RULES = [
   { provider: "github", match: /gpt-5\.4/i, drop: ["temperature"] },
   // GitHub Copilot Claude (except opus/sonnet 4.6): thinking + reasoning_effort rejected. #713
   { provider: "github", match: (m) => /claude/i.test(m) && !/claude.*(opus|sonnet).*4\.6/i.test(m), drop: ["thinking", "reasoning_effort"] },
-  // Cloudflare Workers AI: content must be plain string, rejects OpenAI content-part array (#1926)
+  // Some Workers AI text models require plain strings (#1926). Vision models accept image parts.
   { provider: "cloudflare-ai", flattenContent: true },
   { provider: "volcengine-ark", match: /glm-5/i, clampToModelMaxOutput: true },
   // VolcEngine Ark caps the Kimi family at max_tokens <= 32768, but the model's
@@ -105,14 +105,17 @@ export function stripUnsupportedParams(provider, model, body) {
         }
       }
     }
-    // CF Workers AI oneOf root schema only accepts content as plain string (#1926)
     if (rule.flattenContent && Array.isArray(body.messages)) {
+      const { vision } = getCapabilitiesForModel(provider, model);
       for (const msg of body.messages) {
-        if (msg && Array.isArray(msg.content)) {
-          msg.content = msg.content
-            .map(b => (b?.type === "text" && typeof b.text === "string") ? b.text : "")
-            .join("");
+        if (!Array.isArray(msg?.content)) continue;
+        if (vision && msg.role === "user" && msg.content.some(part => part?.type === "image_url")) {
+          msg.content = msg.content.filter(part => part?.type === "text" || part?.type === "image_url");
+          continue;
         }
+        msg.content = msg.content
+          .map(part => (part?.type === "text" && typeof part.text === "string") ? part.text : "")
+          .join("");
       }
     }
     if (rule.clampToModelMaxOutput || Number.isFinite(rule.maxOutputCap)) {

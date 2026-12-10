@@ -1,4 +1,6 @@
 import { EventEmitter } from "events";
+import { createHash } from "node:crypto";
+import { privateInference } from "@/lib/privateInference.js";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { getMeta, setMeta } from "../helpers/metaStore.js";
@@ -9,6 +11,35 @@ function maskApiKey(key) {
   if (trimmed.length <= 12) return trimmed.charAt(0) + "***";
   // Keep the tail: keys sharing a machine-id prefix (team keys) must not collide.
   return trimmed.slice(0, 8) + "***" + trimmed.slice(-4);
+}
+
+// Older usage rows contain the bearer. Private requests record only the key ID.
+// Resolve both to one display identity without returning credentials as object keys.
+function usageKeyLookup(db) {
+  const keys = new Map();
+  const local = { apiKeyKey: "local-no-key", apiKeyMasked: null, keyName: "Local (No API Key)" };
+  for (const { id, key, name } of db.all("SELECT id, key, name FROM apiKeys")) {
+    const apiKeyKey = `id:${id}`;
+    const apiKeyMasked = maskApiKey(key);
+    const info = { apiKeyKey, apiKeyMasked, keyName: name || apiKeyMasked };
+    keys.set(key.trim(), info);
+    keys.set(apiKeyKey, info);
+  }
+  return (value) => {
+    const stored = typeof value === "string" ? value.trim() : "";
+    if (!stored) return local;
+    if (!keys.has(stored)) {
+      // Deleted and legacy keys can share a display mask. Keep their counters distinct.
+      const apiKeyMasked = maskApiKey(stored);
+      const digest = createHash("sha256").update(stored).digest("hex");
+      keys.set(stored, { apiKeyKey: `legacy:${digest}`, apiKeyMasked, keyName: apiKeyMasked });
+    }
+    return keys.get(stored);
+  };
+}
+
+function usageKeyBucket(keyInfo, model, provider) {
+  return `${keyInfo.apiKeyKey}|${model}|${provider || "unknown"}`;
 }
 
 const PENDING_TIMEOUT_MS = 60 * 1000;
@@ -124,11 +155,11 @@ async function ensureRingInitialized() {
   recentRing.initialized = true;
   try {
     const db = await getAdapter();
-    const rows = db.all(`SELECT timestamp, provider, model, connectionId, apiKey, endpoint, cost, status, tokens FROM usageHistory ORDER BY id DESC LIMIT ?`, [RING_CAP]);
+    const rows = db.all(`SELECT timestamp, provider, model, connectionId, apiKey, endpoint, cost, status, tokens, meta FROM usageHistory ORDER BY id DESC LIMIT ?`, [RING_CAP]);
     recentRing.items = rows.reverse().map((r) => ({
       timestamp: r.timestamp, provider: r.provider, model: r.model, connectionId: r.connectionId,
       apiKey: r.apiKey, endpoint: r.endpoint, cost: r.cost, status: r.status,
-      tokens: parseJson(r.tokens, {}),
+      tokens: parseJson(r.tokens, {}), meta: parseJson(r.meta, {}),
     }));
   } catch {}
 }
@@ -195,6 +226,24 @@ export function trackPendingRequest(model, provider, connectionId, started, erro
   scheduleStatsEvent("pending");
 }
 
+function toRecentRequest(entry) {
+  const tokens = entry.tokens || {};
+  const ocr = entry.endpoint === "/v1/ocr";
+  const metrics = entry.meta?.ocr;
+  // Older OCR rows recorded placeholder zeroes for both directions.
+  const input = tokens.prompt_tokens ?? tokens.input_tokens;
+  const output = tokens.completion_tokens ?? tokens.output_tokens;
+  const legacyOcr = ocr && !metrics && !input && !output;
+  return {
+    timestamp: entry.timestamp, model: entry.model, provider: entry.provider || "", endpoint: entry.endpoint,
+    promptTokens: legacyOcr ? null : input ?? (ocr ? null : 0),
+    completionTokens: legacyOcr ? null : output ?? (ocr ? null : 0),
+    cachedTokens: tokens.cached_tokens || tokens.cache_read_input_tokens || 0,
+    status: entry.status || "ok",
+    ...(ocr ? { ocr: { pages: 1, resultCount: metrics?.resultCount ?? null } } : {}),
+  };
+}
+
 export async function getActiveRequests() {
   const activeRequests = [];
   const connectionMap = await getConnectionMapCached();
@@ -217,16 +266,9 @@ export async function getActiveRequests() {
   const seen = new Set();
   const recentRequests = [...recentRing.items]
     .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
-    .map((e) => {
-      const t = e.tokens || {};
-      return {
-        timestamp: e.timestamp, model: e.model, provider: e.provider || "",
-        promptTokens: t.prompt_tokens || t.input_tokens || 0,
-        completionTokens: t.completion_tokens || t.output_tokens || 0,
-        status: e.status || "ok",
-      };
-    })
+    .map(toRecentRequest)
     .filter((e) => {
+      if (e.endpoint === "/v1/ocr") return true;
       if (e.promptTokens === 0 && e.completionTokens === 0) return false;
       const minute = e.timestamp ? e.timestamp.slice(0, 16) : "";
       const key = `${e.model}|${e.provider}|${e.promptTokens}|${e.completionTokens}|${minute}`;
@@ -241,6 +283,8 @@ export async function getActiveRequests() {
 }
 
 export async function saveRequestUsage(entry) {
+  const keyId = privateInference.getStore();
+  if (keyId) entry = { ...entry, apiKey: `id:${keyId}` };
   try {
     const db = await getAdapter();
 
@@ -273,7 +317,8 @@ export async function saveRequestUsage(entry) {
         ]
       );
 
-      if (existing) {
+      // OCR records each completed page once, including pages finishing in the same millisecond.
+      if (existing && entry.endpoint !== "/v1/ocr") {
         if (!existing.endpoint && entry.endpoint) {
           db.run(`UPDATE usageHistory SET endpoint = ? WHERE id = ?`, [entry.endpoint, existing.id]);
         }
@@ -286,7 +331,7 @@ export async function saveRequestUsage(entry) {
           entry.timestamp, entry.provider || null, entry.model || null,
           entry.connectionId || null, entry.apiKey || null, entry.endpoint || null,
           promptTokens, completionTokens, entry.cost || 0, entry.status || "ok",
-          stringifyJson(tokens), stringifyJson({}),
+          stringifyJson(tokens), stringifyJson(entry.meta?.ocr ? { ocr: entry.meta.ocr } : {}),
         ]
       );
 
@@ -317,6 +362,7 @@ export async function saveRequestUsage(entry) {
 
 export async function getUsageHistory(filter = {}) {
   const db = await getAdapter();
+  const getKeyInfo = usageKeyLookup(db);
   const conds = [];
   const params = [];
 
@@ -326,12 +372,13 @@ export async function getUsageHistory(filter = {}) {
   if (filter.endDate) { conds.push("timestamp <= ?"); params.push(new Date(filter.endDate).toISOString()); }
 
   const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
-  const rows = db.all(`SELECT timestamp, provider, model, connectionId, apiKey, endpoint, cost, status, tokens FROM usageHistory ${where} ORDER BY id ASC`, params);
+  const rows = db.all(`SELECT timestamp, provider, model, connectionId, apiKey, endpoint, cost, status, tokens, meta FROM usageHistory ${where} ORDER BY id ASC`, params);
 
   return rows.map((r) => ({
     timestamp: r.timestamp, provider: r.provider, model: r.model,
-    connectionId: r.connectionId, apiKeyMasked: maskApiKey(r.apiKey), endpoint: r.endpoint,
+    connectionId: r.connectionId, apiKeyMasked: getKeyInfo(r.apiKey).apiKeyMasked, endpoint: r.endpoint,
     cost: r.cost, status: r.status, tokens: parseJson(r.tokens, {}),
+    ...(r.endpoint === "/v1/ocr" ? { ocr: parseJson(r.meta, {})?.ocr ?? null } : {}),
   }));
 }
 
@@ -348,9 +395,8 @@ function loadDaysInRange(adapter, maxDays) {
 export async function getUsageStats(period = "all") {
   const db = await getAdapter();
 
-  const [{ getProviderConnections }, { getApiKeys }, { getProviderNodes }] = await Promise.all([
+  const [{ getProviderConnections }, { getProviderNodes }] = await Promise.all([
     import("./connectionsRepo.js"),
-    import("./apiKeysRepo.js"),
     import("./nodesRepo.js"),
   ]);
 
@@ -365,28 +411,18 @@ export async function getUsageStats(period = "all") {
     for (const n of nodes) if (n.id && n.name) providerNodeNameMap[n.id] = n.name;
   } catch {}
 
-  let allApiKeys = [];
-  try { allApiKeys = await getApiKeys(); } catch {}
-  const apiKeyMap = {};
-  for (const k of allApiKeys) {
-    if (k.key) apiKeyMap[k.key.trim()] = { name: k.name, id: k.id, createdAt: k.createdAt };
-  }
+  const { listOcrProviders } = await import("@/lib/ocr/providers.js");
+  for (const p of await listOcrProviders()) providerNodeNameMap[p.id] = p.name;
+
+  const getKeyInfo = usageKeyLookup(db);
 
   // recentRequests from live history (last 100 entries enough for 20 deduped)
-  const recentRows = db.all(`SELECT timestamp, provider, model, tokens, status FROM usageHistory ORDER BY id DESC LIMIT 100`);
+  const recentRows = db.all(`SELECT timestamp, provider, model, tokens, status, endpoint, meta FROM usageHistory ORDER BY id DESC LIMIT 100`);
   const seen = new Set();
   const recentRequests = recentRows
-    .map((r) => {
-      const t = parseJson(r.tokens, {}) || {};
-      return {
-        timestamp: r.timestamp, model: r.model, provider: r.provider || "",
-        promptTokens: t.prompt_tokens || t.input_tokens || 0,
-        completionTokens: t.completion_tokens || t.output_tokens || 0,
-        cachedTokens: t.cached_tokens || t.cache_read_input_tokens || 0,
-        status: r.status || "ok",
-      };
-    })
+    .map(r => toRecentRequest({ ...r, tokens: parseJson(r.tokens, {}), meta: parseJson(r.meta, {}) }))
     .filter((e) => {
+      if (e.endpoint === "/v1/ocr") return true;
       if (e.promptTokens === 0 && e.completionTokens === 0) return false;
       const minute = e.timestamp ? e.timestamp.slice(0, 16) : "";
       const key = `${e.model}|${e.provider}|${e.promptTokens}|${e.completionTokens}|${minute}`;
@@ -504,17 +540,14 @@ export async function getUsageStats(period = "all") {
         if (dateKey > (stats.byAccount[accountKey].lastUsed || "")) stats.byAccount[accountKey].lastUsed = dateKey;
       }
 
-      for (const [akKey, ak] of Object.entries(day.byApiKey || {})) {
+      for (const ak of Object.values(day.byApiKey || {})) {
         const rawModel = ak.rawModel || "";
         const provider = ak.provider || "";
         const providerDisplayName = providerNodeNameMap[provider] || provider;
-        const apiKeyVal = ak.apiKey ? ak.apiKey.trim() : null;
-        const keyInfo = apiKeyVal ? apiKeyMap[apiKeyVal] : null;
-        const apiKeyMasked = maskApiKey(apiKeyVal);
-        const keyName = keyInfo?.name || (apiKeyVal ? (apiKeyMasked || apiKeyVal.slice(0, 8) + "...") : "Local (No API Key)");
-        const apiKeyKey = apiKeyMasked || "local-no-key";
+        const keyInfo = getKeyInfo(ak.apiKey);
+        const akKey = usageKeyBucket(keyInfo, rawModel, provider);
         if (!stats.byApiKey[akKey]) {
-          stats.byApiKey[akKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel, provider: providerDisplayName, apiKeyMasked, keyName, apiKeyKey, lastUsed: dateKey };
+          stats.byApiKey[akKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel, provider: providerDisplayName, ...keyInfo, lastUsed: dateKey };
         }
         stats.byApiKey[akKey].requests += ak.requests || 0;
         stats.byApiKey[akKey].promptTokens += ak.promptTokens || 0;
@@ -565,9 +598,7 @@ export async function getUsageStats(period = "all") {
         if (stats.byAccount[accountKey] && new Date(ts) > new Date(stats.byAccount[accountKey].lastUsed)) stats.byAccount[accountKey].lastUsed = ts;
       }
 
-      const apiKeyKey = (e.apiKey && typeof e.apiKey === "string")
-        ? `${e.apiKey}|${e.model}|${e.provider || "unknown"}`
-        : "local-no-key";
+      const apiKeyKey = usageKeyBucket(getKeyInfo(e.apiKey), e.model, e.provider);
       if (stats.byApiKey[apiKeyKey] && new Date(ts) > new Date(stats.byApiKey[apiKeyKey].lastUsed)) stats.byApiKey[apiKeyKey].lastUsed = ts;
 
       const endpoint = e.endpoint || "Unknown";
@@ -635,15 +666,10 @@ export async function getUsageStats(period = "all") {
       }
 
       if (r.apiKey && typeof r.apiKey === "string") {
-        const apiKeyVal = r.apiKey.trim();
-        const keyInfo = apiKeyMap[apiKeyVal];
-        const apiKeyMasked = maskApiKey(apiKeyVal);
-        const keyName = keyInfo?.name || apiKeyMasked || r.apiKey.slice(0, 8) + "...";
-        // Key by the FULL api key (same as the daily rollup + lastUsed overlay)
-        // — masking here collided all keys sharing a prefix into one bucket.
-        const akKey = `${r.apiKey}|${r.model}|${r.provider || "unknown"}`;
+        const keyInfo = getKeyInfo(r.apiKey);
+        const akKey = usageKeyBucket(keyInfo, r.model, r.provider);
         if (!stats.byApiKey[akKey]) {
-          stats.byApiKey[akKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel: r.model, provider: providerDisplayName, apiKeyMasked, keyName, apiKeyKey: apiKeyMasked, lastUsed: r.timestamp };
+          stats.byApiKey[akKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel: r.model, provider: providerDisplayName, ...keyInfo, lastUsed: r.timestamp };
         }
         const ake = stats.byApiKey[akKey];
         ake.requests++; ake.promptTokens += promptTokens; ake.completionTokens += completionTokens; ake.cachedTokens += cachedTokens; ake.cost += entryCost;

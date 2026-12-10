@@ -4,7 +4,7 @@ import { stripUnsupportedParams } from "../../open-sse/translator/concerns/param
 import { DefaultExecutor } from "../../open-sse/executors/default.js";
 
 describe("stripUnsupportedParams", () => {
-  it("flattens Cloudflare AI OpenAI content-part arrays", () => {
+  it("flattens content for a text-only Cloudflare model", () => {
     const body = {
       messages: [
         {
@@ -20,6 +20,23 @@ describe("stripUnsupportedParams", () => {
 
     expect(() => stripUnsupportedParams("cloudflare-ai", "@cf/meta/llama-3.1-8b-instruct", body)).not.toThrow();
     expect(body.messages[0].content).toBe("hello world");
+  });
+
+  it("forwards images in order to a Cloudflare vision model and flattens text-only turns", () => {
+    const image = { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgo=" } };
+    const prompt = { type: "text", text: "Read this invoice" };
+    const body = { messages: [
+      { role: "system", content: [{ type: "text", text: "Extract the total" }] },
+      { role: "user", content: [image, prompt, image] },
+      { role: "user", content: [image] },
+      { role: "user", content: [prompt] },
+    ] };
+
+    stripUnsupportedParams("cloudflare-ai", "@cf/meta/llama-4-scout-17b-16e-instruct", body);
+
+    expect(body.messages.map(message => message.content)).toEqual([
+      "Extract the total", [image, prompt, image], [image], "Read this invoice",
+    ]);
   });
 
   it("still drops unsupported GitHub model params", () => {

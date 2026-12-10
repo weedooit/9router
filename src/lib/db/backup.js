@@ -14,7 +14,8 @@ import { timestampSlug, getAppVersion } from "./version.js";
 const KEEP_BACKUPS = 3;
 
 // Tables excluded from safety backups (large, non-critical, reproducible).
-const BACKUP_EXCLUDE_TABLES = ["requestDetails"];
+// Recovery payloads have their own expiry and must stay out of long-lived backups.
+const BACKUP_EXCLUDE_TABLES = ["requestDetails", "chatRecovery"];
 
 export function makeBackupDir(label) {
   ensureDirs();

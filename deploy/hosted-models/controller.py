@@ -39,7 +39,7 @@ def command(*args, payload=None, timeout=28):
         if detail.startswith("Une commande Qwen 4"):
             raise ValueError("Une opération Colab est déjà en cours.")
         if detail.startswith(("Vérifie ", "Chaque contexte ", "Le contexte par défaut",
-                              "Le profil haute RAM", "Profil Colab introuvable.", "Ce contexte n’est")):
+                              "Le profil haute RAM", "Profil Colab introuvable.", "Ce contexte n’est", "EXL3 :")):
             raise ValueError(detail)
         raise RuntimeError("Le contrôleur Colab ne peut pas terminer la lecture.")
     return response.stdout
@@ -57,6 +57,14 @@ def read_status(job):
     hardware = re.search(r"^\[weedoo-qwen4-l4\] .+ \| Hardware: ([^|]+?) \|", output, re.MULTILINE)
     active = {"route": fields["route"], "context": int(fields["context"]),
               "gpu": hardware[1] if hardware else None} if "context" in fields else None
+    applied = STATE / "active-profile.json"
+    if active and applied.is_file():
+        limit = json.loads(applied.read_text())
+        output_limit = limit.get("output")
+        if (active["route"] == "colab-gpu/" + limit.get("id", "") and
+                limit.get("context", active["context"]) == active["context"] and
+                type(output_limit) is int and 0 < output_limit < active["context"]):
+            active["output"] = output_limit
     return {"models": models, "active": active, "allocated": "[weedoo-qwen4-l4]" in output,
             "operation": public_job(job), "googleConnected": (STATE / "google-adc.json").is_file()}
 
@@ -88,7 +96,8 @@ def public_job(job):
 def start_job(action, args, payload, previous, target=None):
     global JOB
     labels = {"start": "Démarrage du modèle", "stop": "Arrêt du L4",
-              "stop-all": "Arrêt des sessions Colab", "benchmark": "Benchmark Colab"}
+              "stop-all": "Arrêt des sessions Colab", "benchmark": "Benchmark Colab",
+              "verify-tools": "Vérification des appels d’outils"}
     with LOCK:
         if JOB and JOB["running"]:
             raise ValueError("Une opération Colab est déjà en cours.")
@@ -145,6 +154,10 @@ def follow_job(process, action):
         "L4 actif": "Le modèle répond via 9Router.",
         "Benchmark Colab": "Mesure de trois réponses avec une entrée fixe.",
         "Benchmark terminé": "Mesures enregistrées.",
+        "Vérification des appels d’outils": "Test d’un outil de démonstration via 9Router.",
+        "Appels d’outils vérifiés": "Appels d’outils vérifiés.",
+        "Le modèle n’a pas renvoyé": "Le modèle n’a pas renvoyé l’appel attendu.",
+        "Le modèle n’a pas utilisé": "Le modèle n’a pas utilisé le résultat de l’outil.",
         "Le modèle traite déjà": "Le modèle est occupé. Réessaie au repos.",
         "Applique le réglage": "Applique le réglage de cache au moteur avant le benchmark.",
         "Une session utilise": "Une session utilise un autre GPU. Arrête-la pour appliquer ce profil.",
@@ -173,7 +186,7 @@ def follow_job(process, action):
         SAMPLED = 0
         JOB["failed"] = code != 0
         if code:
-            JOB["message"] = (JOB.get("message") if JOB.get("message", "").startswith(("La liste", "Le modèle est occupé", "Applique", "Une session", "Arrête la session"))
+            JOB["message"] = (JOB.get("message") if JOB.get("message", "").startswith(("La liste", "Le modèle est occupé", "Applique", "Une session", "Arrête la session", "Le modèle n’a pas"))
                               else "L’opération a échoué. Actualise l’état de la session avant de réessayer.")
 
 
@@ -201,17 +214,21 @@ def mutate(data):
         SAMPLED = 0
         return {"accepted": True, "id": data["id"]}
     if action == "add":
-        spec = {key: data.get(key) for key in ("id", "name", "repo", "file", "context")}
+        spec = {key: data.get(key) for key in ("id", "name", "repo", "file", "context", "engine", "variant", "revision", "folder")}
         result = command("add-model", payload=spec, timeout=65)
         if not result.startswith("Profil ajouté : "):
             raise RuntimeError("Le profil n’a pas été ajouté.")
         SAMPLED = 0
         return {"accepted": True, "id": spec["id"]}
-    if action in ("start", "preflight", "benchmark"):
+    if action in ("start", "preflight", "benchmark", "verify-tools"):
         model = next((model for model in previous["models"] if model["id"] == data.get("id")), None)
         context = data.get("context")
         if not model or not MODEL_ID.fullmatch(model["id"]) or type(context) is not int or context not in model["contexts"]:
             raise ValueError("Sélectionne un modèle et un contexte pris en charge.")
+        if action == "verify-tools":
+            active = previous.get("active") or {}
+            if active.get("route") != model["route"] or active.get("context") != context:
+                raise ValueError("Active d’abord ce modèle et ce contexte.")
         args = ["--model", model["id"], "--context", str(context)]
         if action in ("start", "preflight"):
             result = json.loads(command("preflight", *args, timeout=42))
@@ -242,6 +259,10 @@ class Handler(socketserver.StreamRequestHandler):
                 raise ValueError("Requête invalide.")
             if data.get("action") == "status":
                 result = status()
+            elif data.get("action") == "catalog":
+                result = json.loads(command("catalog", timeout=3))
+            elif data.get("action") in ("exl3-variants", "exl3-details"):
+                result = json.loads(command(data["action"], payload=data, timeout=80))
             elif data.get("action") == "metrics":
                 result = json.loads(command("metrics"))
             else:

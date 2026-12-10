@@ -2,8 +2,8 @@
 
 La page est accessible dans **Modèles hébergés** après connexion au
 tableau de bord 9Router. Une clé API d’inférence ne permet pas de piloter Colab.
-Pour démarrer un modèle depuis Windows et le tester dans OpenCode, consulte le
-[guide HP](../../docs/modeles-heberges-hp.md).
+Le [guide HP](../../docs/modeles-heberges-hp.md) décrit l’utilisation sous
+Windows et dans OpenCode.
 
 ## Contrôleur privé
 
@@ -22,6 +22,22 @@ avec un chemin relatif au répertoire comme `--socket control.sock`,
 pour respecter la limite de longueur des sockets Unix. Garder ce service
 actif avec le gestionnaire de services du VPS. L’accès au socket autorise
 l’administration de Colab et doit rester réservé à ces deux processus.
+
+## Importer un modèle EXL3
+
+Dans **Modèles hébergés → Ajouter un modèle**, choisis **EXL3**. Saisis un
+dépôt public Hugging Face, affiche les variantes et choisis une branche
+ou un tag. Si les poids sont dans un sous-dossier de cette variante,
+renseigne son chemin relatif. **Vérifier la variante** affiche la taille
+des poids et le contexte annoncé par le modèle. Choisis le contexte et
+ajoute le profil au catalogue.
+
+**Vérifier la compatibilité**, dans les détails du profil, estime la
+mémoire requise sur le L4. **Démarrer** télécharge les fichiers à la
+révision épinglée, vérifie leurs empreintes, puis sauvegarde les poids sur
+Drive avant le chargement. La page affiche la progression. Une nouvelle
+VM retrouve les poids sur Drive. **Tester en streaming** vérifie la
+route après le démarrage.
 
 ## Recette
 
@@ -62,4 +78,31 @@ Clique sur **Mesurer les performances** après avoir appliqué le contexte.
 Le benchmark se fait en local sur la VM et enregistre la médiane de trois
 essais à 2 048 tokens d’entrée, ainsi que le pic de VRAM échantillonné pendant
 ces essais. Utilise **Tester en streaming** pour vérifier séparément 9Router.
-Le guide HP explique le parcours Windows.
+
+## Connecter OpenCode sur Windows, macOS ou Linux
+
+Dans **Modèles hébergés**, ouvre **Configuration OpenCode** et ajoute les
+entrées `plugins` et `providers.weedoo9router` à ton `opencode.jsonc`
+global ou à celui de ton projet. Garde les autres entrées de ta configuration.
+Si tu utilisais l’ancien script, retire son fichier généré `.opencode/opencode.jsonc`
+et les déclarations statiques des modèles Colab de `providers.weedoo9router.models`.
+Les limites déclarées localement ont priorité sur celles du catalogue.
+
+Ouvre OpenCode 2, utilise **/connect → Weedoo 9Router** et saisis ta clé 9Router.
+Chaque machine enregistre sa propre connexion. Les MCP locaux, la compaction
+et les limites de sortie d’outils se règlent dans ta configuration OpenCode.
+L’extension `opencode-models-discovery` découvre les modèles auprès de
+`/v1/models`. Après un changement sur Colab, utilise
+`/models-discovery-refresh` dans OpenCode pour actualiser le catalogue.
+
+Pour partager l’agent **DeepSeek Lecture**, place
+[`deepseek-lecture.md`](opencode/deepseek-lecture.md) dans
+`.opencode/agents/` du projet. Démarre DeepSeek dans **Modèles hébergés**,
+puis sélectionne l’agent **DeepSeek Lecture** dans OpenCode. Il utilise
+`read`, `glob` et `grep`.
+
+Le catalogue distingue le contexte **actif**, relevé auprès du moteur,
+du contexte **configuré** pour un modèle arrêté. Dans **Réglages et détails**,
+**Vérifier les outils** effectue un appel de démonstration via 9Router.
+La validation est mémorisée pour l’empreinte du GGUF. Le catalogue laisse
+les outils désactivés tant que cette validation manque.

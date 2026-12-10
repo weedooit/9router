@@ -70,11 +70,20 @@ function RecentRequests({ requests = [] }) {
                     <td className="py-1.5">
                       <span className={`block w-1.5 h-1.5 rounded-full ${ok ? "bg-success" : "bg-error"}`} />
                     </td>
-                    <td className="py-1.5 font-mono truncate max-w-[120px]" title={r.model}>{r.model}</td>
+                    <td className="py-1.5 font-mono truncate max-w-[120px]" title={r.model}>{r.endpoint === "/v1/ocr" ? r.provider + "/" + r.model : r.model}</td>
                     <td className="py-1.5 text-right whitespace-nowrap">
-                      <span className="text-primary">{fmt(r.promptTokens)}↑</span>
-                      {" "}
-                      <span className="text-success">{fmt(r.completionTokens)}↓</span>
+                      {(!r.ocr || r.promptTokens != null || r.completionTokens != null) && (
+                        <div title="Input / output tokens">
+                          <span className="text-primary">{r.promptTokens == null ? "—" : fmt(r.promptTokens)}↑</span>
+                          {" "}
+                          <span className="text-success">{r.completionTokens == null ? "—" : fmt(r.completionTokens)}↓</span>
+                        </div>
+                      )}
+                      {r.ocr && (
+                        <span title={r.promptTokens == null && r.completionTokens == null ? "Token counts not reported by the OCR provider" : "OCR input and output"}>
+                          1 page{r.ocr.resultCount != null && ` → ${fmt(r.ocr.resultCount)} ${r.ocr.resultCount === 1 ? "result" : "results"}`}
+                        </span>
+                      )}
                     </td>
                     <td className="py-1.5 text-right text-text-muted whitespace-nowrap"><TimeAgo timestamp={r.timestamp} /></td>
                   </tr>
@@ -129,10 +138,12 @@ function groupDataByKey(data, keyField) {
   if (!Array.isArray(data)) return [];
   const groups = {};
   data.forEach((item) => {
-    const gk = getGroupKey(item, keyField);
+    const groupLabel = getGroupKey(item, keyField);
+    const gk = keyField === "keyName" ? item.apiKeyKey || groupLabel : groupLabel;
     if (!groups[gk]) {
       groups[gk] = {
         groupKey: gk,
+        groupLabel,
         summary: { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, totalTokens: 0, cost: 0, inputCost: 0, cachedCost: 0, outputCost: 0, lastUsed: null, pending: 0 },
         items: [],
       };
@@ -228,8 +239,9 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
     Promise.all([
       fetch("/api/providers").then((r) => r.ok ? r.json() : null),
       fetch("/api/provider-nodes").then((r) => r.ok ? r.json() : null),
+      fetch("/api/provider-nodes/ocr").then((r) => r.ok ? r.json() : null),
     ])
-      .then(([d, nodesData]) => {
+      .then(([d, nodesData, ocrData]) => {
         // Build node name lookup for custom providers
         const nodeNameMap = {};
         for (const node of (nodesData?.nodes || [])) {
@@ -250,7 +262,8 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
         const noAuthProviders = Object.values(FREE_PROVIDERS)
           .filter((p) => p.noAuth && !p.hidden && !seen.has(p.id) && isLLMProvider(p.id))
           .map((p) => ({ provider: p.id, name: p.name }));
-        setProviders([...unique, ...noAuthProviders]);
+        const ocrProviders = (ocrData?.providers || []).map(p => ({ provider: p.id, name: p.name, nodeName: p.name }));
+        setProviders([...unique, ...noAuthProviders, ...ocrProviders]);
       })
       .catch(() => {});
   }, []);

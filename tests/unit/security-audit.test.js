@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import fs from "fs";
 import path from "path";
+import os from "node:os";
 import { fileURLToPath } from "url";
 
 // Source paths are repo-relative; vitest runs from tests/, so resolve from the repo root.
@@ -10,57 +11,50 @@ const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 // AUDIT-002 (#1962): API key masking in usage stats
 // ============================================================
 describe("AUDIT-002: API key masking", () => {
-  it("source should contain maskApiKey function", () => {
-    const source = fs.readFileSync(
-      path.resolve(REPO_ROOT, "src/lib/db/repos/usageRepo.js"),
-      "utf-8"
-    );
-    expect(source).toContain("function maskApiKey");
-  });
+  it("combines historical and private usage without exposing bearers or merging lookalike keys", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "9router-key-attribution-"));
+    vi.stubEnv("DATA_DIR", directory);
+    vi.resetModules();
+    const { getAdapter } = await import("@/lib/db/driver.js");
+    const adapter = await getAdapter();
+    try {
+      const { saveRequestUsage, getUsageHistory, getUsageStats } = await import("@/lib/db/repos/usageRepo.js");
+      const { privateInference } = await import("@/lib/privateInference.js");
+      const first = "sk-team-alpha-key-same", second = "sk-team-bravo-key-same";
+      const times = [3, 2, 1].map(minutes => new Date(Date.now() - minutes * 60000).toISOString());
+      for (const [id, key] of [["first", first], ["second", second]]) {
+        adapter.run("INSERT INTO apiKeys (id, key, name, createdAt) VALUES (?, ?, ?, ?)", [id, key, "Team", times[0]]);
+      }
+      const entry = (apiKey, timestamp, count) => ({
+        apiKey, timestamp, provider: "openai", model: "test", endpoint: "/v1/chat/completions",
+        tokens: { prompt_tokens: count, completion_tokens: count * 2 },
+      });
+      await saveRequestUsage(entry(first, times[0], 2));
+      await privateInference.run("first", () => saveRequestUsage(entry(first, times[1], 3)));
+      await saveRequestUsage(entry(second, times[2], 7));
 
-  it("getUsageHistory should use apiKeyMasked instead of apiKey", () => {
-    const source = fs.readFileSync(
-      path.resolve(REPO_ROOT, "src/lib/db/repos/usageRepo.js"),
-      "utf-8"
-    );
-    // The REST response should use apiKeyMasked
-    expect(source).toContain("apiKeyMasked: maskApiKey(r.apiKey)");
-    // The return mapping in getUsageHistory should not have raw apiKey
-    // (The internal ring buffer still uses apiKey: r.apiKey for internal state - that's fine)
-    const historyReturn = source.match(/return rows\.map\(\(r\)\s*=>\s*\(\{[\s\S]*?\}\)\);/);
-    expect(historyReturn).not.toBeNull();
-    expect(historyReturn[0]).toContain("apiKeyMasked");
-    expect(historyReturn[0]).not.toContain("apiKey: r.apiKey");
-  });
-
-  it("getUsageStats should use apiKeyMasked in byApiKey entries", () => {
-    const source = fs.readFileSync(
-      path.resolve(REPO_ROOT, "src/lib/db/repos/usageRepo.js"),
-      "utf-8"
-    );
-    // Both code paths (daily summary + 24h live) should use apiKeyMasked
-    const maskedCount = (source.match(/apiKeyMasked/g) || []).length;
-    expect(maskedCount).toBeGreaterThanOrEqual(4); // function def + 3 usage sites
-
-    // The byApiKey stats entries should use apiKeyMasked, not raw apiKey
-    // Check the daily summary path
-    const dailyPath = source.match(/stats\.byApiKey\[akKey\] = \{[^}]*apiKeyMasked[^}]*\}/);
-    expect(dailyPath).not.toBeNull();
-    // Check the 24h live path
-    const livePath = source.match(/stats\.byApiKey\[akKey\] = \{[^}]*apiKeyMasked[^}]*\}/g);
-    expect(livePath).not.toBeNull();
-    expect(livePath.length).toBeGreaterThanOrEqual(1);
-  });
-
-  it("byApiKey object keys should use masked key, not raw key", () => {
-    const source = fs.readFileSync(
-      path.resolve(REPO_ROOT, "src/lib/db/repos/usageRepo.js"),
-      "utf-8"
-    );
-    // The 24h path should use apiKeyMasked in the akKey template
-    expect(source).toContain("${apiKeyMasked}|${r.model}|${r.provider");
-    // Should NOT use raw r.apiKey in the key
-    expect(source).not.toContain("${r.apiKey}|${r.model}|${r.provider");
+      expect(adapter.get("SELECT apiKey FROM usageHistory WHERE timestamp = ?", [times[1]]).apiKey).toBe("id:first");
+      const history = await getUsageHistory();
+      expect(history.map(row => row.apiKeyMasked)).toEqual(Array(3).fill("sk-team-***same"));
+      for (const response of [history, await getUsageStats("24h"), await getUsageStats("7d")]) {
+        expect(JSON.stringify(response)).not.toContain(first);
+        expect(JSON.stringify(response)).not.toContain(second);
+        if (Array.isArray(response)) continue;
+        const groups = Object.values(response.byApiKey);
+        expect(groups).toHaveLength(2);
+        expect(groups.find(group => group.apiKeyKey === "id:first")).toMatchObject({
+          keyName: "Team", apiKeyMasked: "sk-team-***same", requests: 2, promptTokens: 5, completionTokens: 10, lastUsed: times[1],
+        });
+        expect(groups.find(group => group.apiKeyKey === "id:second")).toMatchObject({
+          keyName: "Team", apiKeyMasked: "sk-team-***same", requests: 1, promptTokens: 7, lastUsed: times[2],
+        });
+      }
+    } finally {
+      adapter.close();
+      delete globalThis._dbAdapter;
+      vi.unstubAllEnvs();
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
 

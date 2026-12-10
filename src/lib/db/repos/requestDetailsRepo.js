@@ -1,3 +1,4 @@
+import { privateInference } from "@/lib/privateInference.js";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 
@@ -141,6 +142,7 @@ async function flushToDatabase() {
 }
 
 export async function saveRequestDetail(detail) {
+  if (privateInference.getStore()) return;
   const config = await getObservabilityConfig();
   if (!config.enabled) {return;}
 

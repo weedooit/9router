@@ -2,7 +2,7 @@ name: Image 9Router recette
 
 on:
   push:
-    branches: [codex/9router-modeles-heberges]
+    branches: [codex/9router-modeles-heberges, codex/9router-colab-profils]
   workflow_dispatch:
 
 concurrency:
@@ -14,7 +14,11 @@ permissions:
 
 jobs:
   image:
-    if: github.repository == 'weedooit/9router' && github.ref_name == 'codex/9router-modeles-heberges'
+    if: >-
+      github.repository == 'weedooit/9router' &&
+      (github.ref_name == 'codex/9router-modeles-heberges' ||
+       github.ref_name == 'codex/9router-colab-profils' ||
+       (github.event_name == 'workflow_dispatch' && github.ref_name == 'master'))
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -34,3 +38,27 @@ jobs:
           path: /tmp/9router-recette.tar.gz
           compression-level: 0
           retention-days: 2
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'master'
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: 9router-recette-${{ github.sha }}
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the checked-out revision
+        env:
+          IMAGE: ghcr.io/weedooit/9router-ocr:hosted-${{ github.sha }}
+        run: |
+          docker image load -i 9router-recette.tar.gz
+          docker image push "$IMAGE"

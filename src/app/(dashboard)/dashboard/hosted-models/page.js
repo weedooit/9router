@@ -6,10 +6,12 @@ import Badge from "@/shared/components/Badge";
 import Button from "@/shared/components/Button";
 import Card from "@/shared/components/Card";
 import Input from "@/shared/components/Input";
+import ManualConfigModal from "@/shared/components/ManualConfigModal";
 import Modal from "@/shared/components/Modal";
 import Select from "@/shared/components/Select";
-import { COLAB_PROVIDER_NAME } from "@/shared/constants/hostedModels";
+import { COLAB_PROVIDER_ALIAS, COLAB_PROVIDER_NAME } from "@/shared/constants/hostedModels";
 import ProfileEditor from "./ProfileEditor";
+import Exl3Import from "./Exl3Import";
 
 const endpoint = "/api/hosted-models";
 const number = new Intl.NumberFormat("fr-FR");
@@ -71,14 +73,28 @@ function readSource(value) {
   return { repo: link?.[1] || text, file: link?.[2] || "" };
 }
 
-function opencode(model, context) {
-  return JSON.stringify({ providers: { weedoo9router: {
-    package: "@opencode/ai/providers/openai-compatible", name: "Weedoo 9Router",
-    settings: { baseURL: location.origin + "/v1", apiKey: "{env:WEEDOO_9ROUTER_API_KEY}" },
-    models: { [model.route]: { name: model.name,
-      capabilities: { tools: model.tools, input: ["text"], output: ["text"] },
-      limit: { context, output: model.settings?.[context]?.output ?? 4096 } } }
-  } } }, null, 2);
+function opencodeConfig(origin) {
+  return JSON.stringify({
+    plugins: ["opencode-models-discovery@2.4.2"],
+    providers: {
+      weedoo9router: {
+        name: "Weedoo 9Router",
+        package: "@opencode/ai/providers/openai-compatible",
+        settings: {
+          baseURL: origin + "/v1",
+          modelsDiscovery: {
+            enabled: true,
+            modelInfoFormat: "omniroute",
+            smartModelName: true,
+            models: {
+              includeRegex: ["^" + COLAB_PROVIDER_ALIAS + "/"],
+              excludeBy: [{ field: "max_output_tokens", equals: null }],
+            },
+          },
+        },
+      },
+    },
+  }, null, 2);
 }
 
 async function streamText(response, display) {
@@ -140,7 +156,6 @@ function AddModel({ submit, busy }) {
 function ModelCard({ model, active, busy, act, chooseTest, edit }) {
   const ready = active?.route === model.route;
   const [selection, setSelection] = useState(null);
-  const [snippet, setSnippet] = useState("");
   const [compatibility, setCompatibility] = useState(null);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState("");
@@ -201,11 +216,8 @@ function ModelCard({ model, active, busy, act, chooseTest, edit }) {
         <Button variant="secondary" loading={checking} disabled={busy} onClick={check}>Vérifier la compatibilité</Button>
         {ready && context === active.context && context >= 2176 && <Button variant="secondary" disabled={busy}
           onClick={() => act({ action: "benchmark", id: model.id, context })}>Mesurer les performances</Button>}
-        <Button variant="secondary" onClick={async () => {
-          const config = opencode(model, ready ? active.context : model.context);
-          setSnippet(config);
-          await navigator.clipboard?.writeText(config).catch(() => {});
-        }}>Configuration OpenCode</Button>
+        {ready && <Button variant="secondary" disabled={busy}
+          onClick={() => act({ action: "verify-tools", id: model.id, context: active.context })}>Vérifier les outils</Button>}
         {ready && context !== active.context && <Button variant="secondary" disabled={busy}
           onClick={() => chooseTest(model)}>Tester le contexte actif</Button>}
         {ready && context === active.context && <Button variant="secondary" disabled={busy || result?.status === "blocked"}
@@ -229,9 +241,9 @@ function ModelCard({ model, active, busy, act, chooseTest, edit }) {
           </table>
         </div>
       </details>}
-      {snippet && <textarea className="mt-3 w-full rounded-lg bg-surface-2 p-3 font-mono text-xs text-text-main" aria-label="Configuration OpenCode" rows={8} readOnly value={snippet} />}
       <dl className="mt-2 grid gap-1 break-all text-text-muted">
         <div>Fichier · {model.file}</div>
+        {model.variant && <div>Variante · {model.variant}{model.folder ? " / " + model.folder : ""}</div>}
         <div>Révision · {model.revision || "—"}</div>
         <div>Poids · {labels(model.size ? Math.round(model.size / 1024 ** 2) : null, " Mio")}</div>
         <div>Cache KV · {chosenCache || "réglage du profil"}</div>
@@ -253,6 +265,8 @@ export default function HostedModelsPage() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
+  const [format, setFormat] = useState("gguf");
+  const [showOpenCode, setShowOpenCode] = useState(false);
   const [confirmation, setConfirmation] = useState(null);
   const [editing, setEditing] = useState(null);
   const [testModel, setTestModel] = useState(null);
@@ -344,10 +358,14 @@ export default function HostedModelsPage() {
           className="text-primary hover:underline">{COLAB_PROVIDER_NAME}</Link>.</p>
       </div>
       <div className="flex flex-wrap gap-2">
+        <Button variant="secondary" onClick={() => setShowOpenCode(true)}>Configuration OpenCode</Button>
         <Button disabled={!state || disabled}
           onClick={() => setShowAdd(value => !value)}>{showAdd ? "Fermer l’ajout" : "Ajouter un modèle"}</Button>
       </div>
     </header>
+    {showOpenCode && <ManualConfigModal isOpen onClose={() => setShowOpenCode(false)}
+      title="Configuration OpenCode 2"
+      configs={[{ filename: "opencode.jsonc · Ajouter à la configuration existante", content: opencodeConfig(location.origin) }]} />}
     {error && <p role="alert" className="rounded-lg bg-red-500/10 p-3 text-sm text-red-600 dark:text-red-300">{error}</p>}
     {notice && <p role="status" className="rounded-lg bg-emerald-500/10 p-3 text-sm">{notice}</p>}
     {!state && !error && <p role="status">Lecture de l’état Colab…</p>}
@@ -355,8 +373,12 @@ export default function HostedModelsPage() {
     <StartupStatus operation={operation} busy={busy} resume={() => act({ action: "resume" })} />
     {showAdd && <Card>
       <h2 className="font-semibold">Ajouter un modèle Hugging Face</h2>
-      <p className="mt-1 text-sm text-text-muted">Un fichier GGUF texte public. L’ajout enregistre le profil avant tout démarrage.</p>
-      <AddModel submit={act} busy={disabled} />
+      <Select className="mt-3 max-w-xs" label="Format des poids" aria-label="Format des poids"
+        value={format} disabled={disabled} onChange={event => setFormat(event.target.value)}
+        options={[{ value: "gguf", label: "GGUF" }, { value: "exl3", label: "EXL3" }]} />
+      {format === "exl3"
+        ? <Exl3Import submit={act} inspect={async data => (await post(data)).json()} busy={disabled} />
+        : <AddModel submit={act} busy={disabled} />}
     </Card>}
     {state && <Card padding="sm">
       <div className="flex flex-wrap items-start justify-between gap-3">

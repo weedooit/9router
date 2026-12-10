@@ -30,13 +30,12 @@ Démarrer un autre profil remplace le modèle chargé et sa route devient celle 
 | Contexte du profil 256K | `262144` |
 | Limite de sortie du bloc OpenCode | `4096` |
 
-1. Si la route manque dans OpenCode, clique sur **Configuration OpenCode** sur la fiche
-   Qwen3.8 pendant que le mode 256K est actif. Fusionne l’entrée du modèle dans le
-   fournisseur `weedoo9router` de ton `opencode.jsonc`. Conserve tes autres fournisseurs,
-   tes MCP et tes réglages de compaction.
-2. Utilise une clé API 9Router autorisée pour cette route. Le bloc généré référence la
-   variable `WEEDOO_9ROUTER_API_KEY`. Si ton fournisseur existant référence déjà une
-   autre variable pour la même clé 9Router, conserve ce réglage.
+1. Si la route manque dans OpenCode 2, clique sur **Configuration OpenCode**
+   dans l’en-tête de la page et fusionne le bloc du plugin et du fournisseur
+   avec ton `opencode.jsonc`. Dans OpenCode, actualise le catalogue avec
+   `/models-discovery-refresh`.
+2. Dans OpenCode, utilise `/connect` pour enregistrer ta clé 9Router auprès
+   du fournisseur **Weedoo 9Router**. La clé doit autoriser la route choisie.
 3. Dans PowerShell, lance cette commande avec ton fournisseur `weedoo9router` configuré.
 
    ```powershell
@@ -54,6 +53,11 @@ Remove-Variable cle
 ```
 
 ## Ajouter un modèle ou arrêter une session
+
+- Pour EXL3, sélectionne **Ajouter un modèle → EXL3**, puis saisis un dépôt
+  public Hugging Face. Affiche et vérifie la variante avant de choisir
+  le contexte. Le premier démarrage sauvegarde les poids sur Drive avant
+  de charger le modèle sur le L4.
 
 - Clique sur **Ajouter un modèle** et colle le lien d’un fichier GGUF public sur
   Hugging Face ou saisis le dépôt et le nom du fichier. Donne-lui un nom, un
