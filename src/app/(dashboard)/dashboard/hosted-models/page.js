@@ -71,13 +71,14 @@ function readSource(value) {
   return { repo: link?.[1] || text, file: link?.[2] || "" };
 }
 
-function opencode(model, context) {
+function opencode(model, context, appliedOutput) {
+  const output = appliedOutput ?? model.settings?.[context]?.output ?? 4096;
   return JSON.stringify({ providers: { weedoo9router: {
     package: "@opencode/ai/providers/openai-compatible", name: "Weedoo 9Router",
     settings: { baseURL: location.origin + "/v1", apiKey: "{env:WEEDOO_9ROUTER_API_KEY}" },
     models: { [model.route]: { name: model.name,
       capabilities: { tools: model.tools, input: ["text"], output: ["text"] },
-      limit: { context, output: model.settings?.[context]?.output ?? 4096 } } }
+      limit: { context, input: context - output, output } } }
   } } }, null, 2);
 }
 
@@ -201,8 +202,10 @@ function ModelCard({ model, active, busy, act, chooseTest, edit }) {
         <Button variant="secondary" loading={checking} disabled={busy} onClick={check}>Vérifier la compatibilité</Button>
         {ready && context === active.context && context >= 2176 && <Button variant="secondary" disabled={busy}
           onClick={() => act({ action: "benchmark", id: model.id, context })}>Mesurer les performances</Button>}
+        {ready && <Button variant="secondary" disabled={busy}
+          onClick={() => act({ action: "verify-tools", id: model.id, context: active.context })}>Vérifier les outils</Button>}
         <Button variant="secondary" onClick={async () => {
-          const config = opencode(model, ready ? active.context : model.context);
+          const config = opencode(model, ready ? active.context : model.context, ready ? active.output : undefined);
           setSnippet(config);
           await navigator.clipboard?.writeText(config).catch(() => {});
         }}>Configuration OpenCode</Button>

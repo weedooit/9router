@@ -28,6 +28,7 @@ function json(data, options = {}) {
     ...options,
     headers: {
       "Access-Control-Allow-Origin": "*",
+      "Cache-Control": "no-store",
       ...options.headers,
     },
   });

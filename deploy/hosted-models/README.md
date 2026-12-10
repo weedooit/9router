@@ -61,3 +61,31 @@ Le benchmark se fait en local sur la VM et enregistre la médiane de trois
 essais à 2 048 tokens d’entrée, ainsi que le pic de VRAM échantillonné pendant
 ces essais. Utilise **Tester en streaming** pour vérifier séparément 9Router.
 Le guide HP explique le parcours Windows.
+
+## Synchroniser OpenCode sur Windows
+
+Place les deux fichiers du dossier [opencode](opencode) ensemble. Dans
+PowerShell, ouvre le dossier de ton projet et rends ta clé 9Router existante
+disponible dans `WEEDOO_9ROUTER_API_KEY`. Depuis le projet, lance le script
+avec son chemin réel.
+
+```powershell
+& "$env:USERPROFILE\Downloads\Sync-WeedooColab.ps1" -Launch
+```
+
+Le script récupère les profils autorisés par la clé dans `/v1/models`,
+écrit un complément local `.opencode/opencode.jsonc` et ouvre OpenCode.
+Il conserve les réglages globaux et ceux d’`opencode.jsonc` à la racine
+du projet. Il refuse d’écraser un fichier personnalisé dans `.opencode`.
+Relance le script après un changement de modèle ou de contexte sur Colab.
+
+Dans OpenCode, `/deepseek-lecture Résume README.md` sélectionne DeepSeek
+et l’agent **DeepSeek Lecture**. Les permissions de cet agent autorisent
+la lecture et la recherche dans le projet. Démarre DeepSeek dans
+**Modèles hébergés** avant d’utiliser la commande.
+
+Le catalogue distingue le contexte **actif**, relevé auprès du moteur,
+du contexte **configuré** pour un modèle arrêté. Dans **Réglages et détails**,
+**Vérifier les outils** effectue un appel de démonstration via 9Router.
+La validation est mémorisée pour l’empreinte du GGUF. Le catalogue laisse
+les outils désactivés tant que cette validation manque.

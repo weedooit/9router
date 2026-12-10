@@ -1,38 +1,18 @@
-import { connect } from "node:net";
-import { join } from "node:path";
 import { cookies } from "next/headers";
 import { addCustomModel, getCustomModels } from "@/models";
 import { verifyDashboardAuthToken } from "@/lib/auth/dashboardSession";
 import { COLAB_PROVIDER_ALIAS } from "@/shared/constants/hostedModels";
+import { queryHostedController as controller } from "@/lib/hostedModels";
 import { getInternalHeaders } from "../models/test/ping";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const resource = process.env.HOSTED_MODELS_SOCKET || join(process.env.DATA_DIR || "/app/data", "hosted-models/control.sock");
 const routePattern = /^[a-z0-9][a-z0-9._:-]{0,79}$/;
 
 async function isAdmin() {
   const jar = await cookies();
   return verifyDashboardAuthToken(jar.get("auth_token")?.value);
-}
-
-function controller(payload) {
-  return new Promise((resolve, reject) => {
-    const socket = connect({ path: resource });
-    let output = "";
-    socket.setEncoding("utf8");
-    socket.setTimeout(95000, () => socket.destroy(new Error("Colab timeout")));
-    socket.on("error", reject);
-    socket.on("connect", () => socket.write(JSON.stringify(payload) + "\n"));
-    socket.on("data", chunk => {
-      output += chunk;
-      if (output.length > 262144) socket.destroy(new Error("Invalid Colab response"));
-    });
-    socket.on("end", () => {
-      try { resolve(JSON.parse(output)); } catch (error) { reject(error); }
-    });
-  });
 }
 
 function send(data, status = 200) {
@@ -92,7 +72,7 @@ export async function POST(request) {
     return send({ error: "Requête de gestion invalide." }, 403);
   }
   const data = await request.json().catch(() => null);
-  if (!data || !["add", "start", "stop", "stop-all", "resume", "test", "register", "edit", "preflight", "benchmark"].includes(data.action)) {
+  if (!data || !["add", "start", "stop", "stop-all", "resume", "test", "register", "edit", "preflight", "benchmark", "verify-tools"].includes(data.action)) {
     return send({ error: "Action inconnue." }, 400);
   }
   try {
