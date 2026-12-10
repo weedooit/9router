@@ -11,6 +11,7 @@ import Modal from "@/shared/components/Modal";
 import Select from "@/shared/components/Select";
 import { COLAB_PROVIDER_ALIAS, COLAB_PROVIDER_NAME } from "@/shared/constants/hostedModels";
 import ProfileEditor from "./ProfileEditor";
+import Exl3Import from "./Exl3Import";
 
 const endpoint = "/api/hosted-models";
 const number = new Intl.NumberFormat("fr-FR");
@@ -242,6 +243,7 @@ function ModelCard({ model, active, busy, act, chooseTest, edit }) {
       </details>}
       <dl className="mt-2 grid gap-1 break-all text-text-muted">
         <div>Fichier · {model.file}</div>
+        {model.variant && <div>Variante · {model.variant}{model.folder ? " / " + model.folder : ""}</div>}
         <div>Révision · {model.revision || "—"}</div>
         <div>Poids · {labels(model.size ? Math.round(model.size / 1024 ** 2) : null, " Mio")}</div>
         <div>Cache KV · {chosenCache || "réglage du profil"}</div>
@@ -263,6 +265,7 @@ export default function HostedModelsPage() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
+  const [format, setFormat] = useState("gguf");
   const [showOpenCode, setShowOpenCode] = useState(false);
   const [confirmation, setConfirmation] = useState(null);
   const [editing, setEditing] = useState(null);
@@ -370,8 +373,12 @@ export default function HostedModelsPage() {
     <StartupStatus operation={operation} busy={busy} resume={() => act({ action: "resume" })} />
     {showAdd && <Card>
       <h2 className="font-semibold">Ajouter un modèle Hugging Face</h2>
-      <p className="mt-1 text-sm text-text-muted">Un fichier GGUF texte public. L’ajout enregistre le profil avant tout démarrage.</p>
-      <AddModel submit={act} busy={disabled} />
+      <Select className="mt-3 max-w-xs" label="Format des poids" aria-label="Format des poids"
+        value={format} disabled={disabled} onChange={event => setFormat(event.target.value)}
+        options={[{ value: "gguf", label: "GGUF" }, { value: "exl3", label: "EXL3" }]} />
+      {format === "exl3"
+        ? <Exl3Import submit={act} inspect={async data => (await post(data)).json()} busy={disabled} />
+        : <AddModel submit={act} busy={disabled} />}
     </Card>}
     {state && <Card padding="sm">
       <div className="flex flex-wrap items-start justify-between gap-3">

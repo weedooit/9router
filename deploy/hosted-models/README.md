@@ -21,6 +21,22 @@ pour respecter la limite de longueur des sockets Unix. Garder ce service
 actif avec le gestionnaire de services du VPS. L’accès au socket autorise
 l’administration de Colab et doit rester réservé à ces deux processus.
 
+## Importer un modèle EXL3
+
+Dans **Modèles hébergés → Ajouter un modèle**, choisis **EXL3**. Saisis un
+dépôt public Hugging Face, affiche les variantes et choisis une branche
+ou un tag. Si les poids sont dans un sous-dossier de cette variante,
+renseigne son chemin relatif. **Vérifier la variante** affiche la taille
+des poids et le contexte annoncé par le modèle. Choisis le contexte et
+ajoute le profil au catalogue.
+
+**Vérifier la compatibilité**, dans les détails du profil, estime la
+mémoire requise sur le L4. **Démarrer** télécharge les fichiers à la
+révision épinglée, vérifie leurs empreintes, puis sauvegarde les poids sur
+Drive avant le chargement. La page affiche la progression. Une nouvelle
+VM retrouve les poids sur Drive. **Tester en streaming** vérifie la
+route après le démarrage.
+
 ## Recette
 
 1. Vérifier le L4 actif et le contexte effectif du profil existant.

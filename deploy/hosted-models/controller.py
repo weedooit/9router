@@ -39,7 +39,7 @@ def command(*args, payload=None, timeout=28):
         if detail.startswith("Une commande Qwen 4"):
             raise ValueError("Une opération Colab est déjà en cours.")
         if detail.startswith(("Vérifie ", "Chaque contexte ", "Le contexte par défaut",
-                              "Le profil haute RAM", "Profil Colab introuvable.", "Ce contexte n’est")):
+                              "Le profil haute RAM", "Profil Colab introuvable.", "Ce contexte n’est", "EXL3 :")):
             raise ValueError(detail)
         raise RuntimeError("Le contrôleur Colab ne peut pas terminer la lecture.")
     return response.stdout
@@ -214,7 +214,7 @@ def mutate(data):
         SAMPLED = 0
         return {"accepted": True, "id": data["id"]}
     if action == "add":
-        spec = {key: data.get(key) for key in ("id", "name", "repo", "file", "context")}
+        spec = {key: data.get(key) for key in ("id", "name", "repo", "file", "context", "engine", "variant", "revision", "folder")}
         result = command("add-model", payload=spec, timeout=65)
         if not result.startswith("Profil ajouté : "):
             raise RuntimeError("Le profil n’a pas été ajouté.")
@@ -261,6 +261,8 @@ class Handler(socketserver.StreamRequestHandler):
                 result = status()
             elif data.get("action") == "catalog":
                 result = json.loads(command("catalog", timeout=3))
+            elif data.get("action") in ("exl3-variants", "exl3-details"):
+                result = json.loads(command(data["action"], payload=data, timeout=80))
             elif data.get("action") == "metrics":
                 result = json.loads(command("metrics"))
             else:
