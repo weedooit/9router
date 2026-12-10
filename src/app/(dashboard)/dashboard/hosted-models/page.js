@@ -69,7 +69,7 @@ function StartupStatus({ operation, busy, resume }) {
 
 function readSource(value) {
   const text = value.trim();
-  const link = text.match(/^https:\/\/huggingface\.co\/([\w.-]+\/[\w.-]+)(?:\/(?:blob|resolve)\/main\/([\w.-]+\.gguf))?\/?$/i);
+  const link = text.match(/^https:\/\/huggingface\.co\/([\w.-]+\/[\w.-]+)(?:\/(?:blob|resolve)\/main\/((?:[\w.-]+\/)*[\w.-]+\.gguf))?\/?$/i);
   return { repo: link?.[1] || text, file: link?.[2] || "" };
 }
 
@@ -124,14 +124,14 @@ async function streamText(response, display) {
   if (!total.trim()) throw new Error("Le modèle n’a renvoyé aucun texte.");
 }
 
-function AddModel({ submit, busy }) {
+function AddModel({ submit, busy, engine }) {
   const [source, setSource] = useState("");
   const [filename, setFilename] = useState("");
   return <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={event => {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
     const { repo } = readSource(source);
-    submit({ action: "add", repo, file: filename.trim(), name: values.get("name").trim(),
+    submit({ action: "add", engine, repo, file: filename.trim(), name: values.get("name").trim(),
       id: values.get("id").trim(), context: Number(values.get("context")) });
   }}>
     <Input id="hosted-source" label="Dépôt Hugging Face ou lien du GGUF"
@@ -142,13 +142,13 @@ function AddModel({ submit, busy }) {
         const { file } = readSource(value);
         if (file) setFilename(file);
       }} />
-    <Input id="hosted-file" label="Fichier GGUF" required value={filename}
-      onChange={event => setFilename(event.target.value)} placeholder="modele.Q4_K_M.gguf" maxLength={200} />
+    <Input id="hosted-file" label="Fichier GGUF ou un de ses fragments" required value={filename}
+      onChange={event => setFilename(event.target.value)} placeholder="variante/modele-00001-of-00002.gguf" maxLength={512} />
     <Input id="hosted-name" label="Nom affiché" required name="name" maxLength={100} />
     <Input id="hosted-id" label="Identifiant de route" required name="id"
       pattern="[a-z0-9][a-z0-9._:\-]{0,79}" placeholder="mon-modele" maxLength={80}
       title="Minuscules, chiffres, points, tirets et deux-points" />
-    <Input id="hosted-context" label="Contexte demandé (tokens)" name="context" type="number" min={512} max={2097152} defaultValue={8192} />
+    <Input id="hosted-context" label="Contexte demandé (tokens)" name="context" type="number" min={512} max={2097152} defaultValue={engine === "strata" ? 262144 : 8192} />
     <div className="self-end"><Button type="submit" disabled={busy}>Ajouter au catalogue</Button></div>
   </form>;
 }
@@ -242,7 +242,8 @@ function ModelCard({ model, active, busy, act, chooseTest, edit }) {
         </div>
       </details>}
       <dl className="mt-2 grid gap-1 break-all text-text-muted">
-        <div>Fichier · {model.file}</div>
+        <div>Moteur · {model.engine === "strata" ? "Strata" : model.engine === "exl3" ? "EXL3" : "llama.cpp"}</div>
+        <div>Fichier · {model.file}{model.shards > 1 ? ` · ${model.shards} fichiers` : ""}</div>
         {model.variant && <div>Variante · {model.variant}{model.folder ? " / " + model.folder : ""}</div>}
         <div>Révision · {model.revision || "—"}</div>
         <div>Poids · {labels(model.size ? Math.round(model.size / 1024 ** 2) : null, " Mio")}</div>
@@ -373,12 +374,12 @@ export default function HostedModelsPage() {
     <StartupStatus operation={operation} busy={busy} resume={() => act({ action: "resume" })} />
     {showAdd && <Card>
       <h2 className="font-semibold">Ajouter un modèle Hugging Face</h2>
-      <Select className="mt-3 max-w-xs" label="Format des poids" aria-label="Format des poids"
+      <Select className="mt-3 max-w-xs" label="Moteur d’inférence" aria-label="Moteur d’inférence"
         value={format} disabled={disabled} onChange={event => setFormat(event.target.value)}
-        options={[{ value: "gguf", label: "GGUF" }, { value: "exl3", label: "EXL3" }]} />
+        options={[{ value: "gguf", label: "llama.cpp (GGUF)" }, { value: "strata", label: "Strata (GGUF)" }, { value: "exl3", label: "EXL3" }]} />
       {format === "exl3"
         ? <Exl3Import submit={act} inspect={async data => (await post(data)).json()} busy={disabled} />
-        : <AddModel submit={act} busy={disabled} />}
+        : <AddModel key={format} submit={act} busy={disabled} engine={format === "strata" ? "strata" : "llama.cpp"} />}
     </Card>}
     {state && <Card padding="sm">
       <div className="flex flex-wrap items-start justify-between gap-3">

@@ -14,6 +14,8 @@ const options = values => values.map(value => ({ value, label: value }));
 
 export default function ProfileEditor({ model, close, save }) {
   const exl3 = model.engine === "exl3";
+  const strata = model.engine === "strata";
+  const fixedHardware = exl3 || strata;
   const contextLimit = model.max_context ?? (exl3 ? model.context : 2097152);
   const fixedContext = exl3 && !model.max_context;
   const [name, setName] = useState(model.name);
@@ -56,9 +58,9 @@ export default function ProfileEditor({ model, close, save }) {
     <form id="edit-colab-profile" onSubmit={submit} className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-3">
         <Input id="profile-name" label="Nom affiché" value={name} maxLength={100} onChange={e => setName(e.target.value)} />
-        <Select label="GPU Colab" aria-label="GPU Colab" value={gpu} options={options(exl3 ? ["L4"] : gpus)} disabled={exl3}
+        <Select label="GPU Colab" aria-label="GPU Colab" value={gpu} options={options(fixedHardware ? ["L4"] : gpus)} disabled={fixedHardware}
           onChange={e => { setGpu(e.target.value); if (!highMemory.has(e.target.value)) setHigh(false); }} />
-        <Select label="Mémoire de la VM" aria-label="Mémoire de la VM" value={high ? "high" : "standard"} disabled={exl3}
+        <Select label="Mémoire de la VM" aria-label="Mémoire de la VM" value={high ? "high" : "standard"} disabled={fixedHardware}
           onChange={e => setHigh(e.target.value === "high")}
           options={[{ value: "standard", label: "Standard" }, ...(highMemory.has(gpu) ? [{ value: "high", label: "Haute RAM" }] : [])]} />
       </div>
@@ -76,7 +78,8 @@ export default function ProfileEditor({ model, close, save }) {
           value={item.context} onChange={e => field(item.key, "context", e.target.value)} />
         <Select label={`Cache KV ${index + 1}`} aria-label={`Cache KV ${index + 1}`} value={item.cache}
           onChange={e => field(item.key, "cache", e.target.value)}
-          disabled={exl3} options={exl3 ? [{ value: "q4", label: "Q4 (EXL3)" }]
+          disabled={fixedHardware} options={exl3 ? [{ value: "q4", label: "Q4 (EXL3)" }]
+            : strata ? [{ value: "q4_0", label: "Q4_0 (Strata)" }]
             : model.legacy ? [{ value: "legacy", label: "Cache du moteur d’origine" }] : cacheOptions} />
         <Input id={`profile-output-${index}`} label={`Sortie max. ${index + 1} (tokens)`} type="number" min={1} max={Number(item.context) - 1}
           value={item.output} onChange={e => field(item.key, "output", e.target.value)} />

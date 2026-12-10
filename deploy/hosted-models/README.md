@@ -39,6 +39,16 @@ Drive avant le chargement. La page affiche la progression. Une nouvelle
 VM retrouve les poids sur Drive. **Tester en streaming** vérifie la
 route après le démarrage.
 
+## Importer un GGUF fractionné ou choisir Strata
+
+Dans **Ajouter un modèle**, sélectionne **Strata (GGUF)** ou **llama.cpp
+(GGUF)**. Colle le lien Hugging Face vers un fragment ou saisis le dépôt
+et le chemin du fichier dans le dépôt (dossier de variante compris).
+Le contrôleur résout les autres fragments, épingle la révision et vérifie
+le SHA-256 de chaque fichier avant sauvegarde sur Drive. Le profil
+démarre sur le L4 standard avec Strata et un cache KV Q4_0. Strata
+doit reconnaître l’architecture et la quantification de la variante.
+
 ## Recette
 
 1. Vérifier le L4 actif et le contexte effectif du profil existant.
