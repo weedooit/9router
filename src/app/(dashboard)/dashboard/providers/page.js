@@ -12,6 +12,7 @@ import {
 import ProviderIcon from "@/shared/components/ProviderIcon";
 import { getProviderIconSrc } from "@/shared/utils/providerIcon";
 import { OAUTH_PROVIDERS, APIKEY_PROVIDERS } from "@/shared/constants/config";
+import { COLAB_PROVIDER_ALIAS, COLAB_PROVIDER_NAME } from "@/shared/constants/hostedModels";
 import {
   FREE_PROVIDERS,
   FREE_TIER_PROVIDERS,
@@ -280,7 +281,7 @@ export default function ProvidersPage() {
     .filter((node) => node.type === "openai-compatible")
     .map((node) => ({
       id: node.id,
-      name: node.name || "OpenAI Compatible",
+      name: node.prefix === COLAB_PROVIDER_ALIAS ? COLAB_PROVIDER_NAME : node.name || "OpenAI Compatible",
       color: "#10A37F",
       textIcon: "OC",
       apiType: node.apiType,

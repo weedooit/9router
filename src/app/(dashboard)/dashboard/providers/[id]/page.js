@@ -8,6 +8,7 @@ import { getProviderIconSrc, markProviderIconMissing } from "@/shared/utils/prov
 import { Card, Button, Badge, Input, Modal, CardSkeleton, OAuthModal, KiroOAuthWrapper, CursorAuthModal, ZedAuthModal, XiaomiMimoAuthModal, IFlowCookieModal, GitLabAuthModal, Toggle, Select, EditConnectionModal, NoAuthProxyCard, ConfirmModal } from "@/shared/components";
 import { OAUTH_PROVIDERS, APIKEY_PROVIDERS, FREE_PROVIDERS, FREE_TIER_PROVIDERS, WEB_COOKIE_PROVIDERS, getProviderAlias, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, AI_PROVIDERS } from "@/shared/constants/providers";
 import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
+import { COLAB_PROVIDER_ALIAS, COLAB_PROVIDER_NAME } from "@/shared/constants/hostedModels";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { useModelCaps } from "@/shared/hooks/useModelCaps";
@@ -152,10 +153,12 @@ export default function ProviderDetailPage() {
     triggerApiKeyConnection();
   };
 
+  const isHostedColab = providerNode?.type === "openai-compatible" && providerNode.prefix === COLAB_PROVIDER_ALIAS;
   const providerInfo = providerNode
     ? {
         id: providerNode.id,
-        name: providerNode.name || (providerNode.type === "anthropic-compatible" ? "Anthropic Compatible" : "OpenAI Compatible"),
+        name: isHostedColab ? COLAB_PROVIDER_NAME
+          : providerNode.name || (providerNode.type === "anthropic-compatible" ? "Anthropic Compatible" : "OpenAI Compatible"),
         color: providerNode.type === "anthropic-compatible" ? "#D97757" : "#10A37F",
         textIcon: providerNode.type === "anthropic-compatible" ? "AC" : "OC",
         apiType: providerNode.apiType,
@@ -1189,7 +1192,7 @@ export default function ProviderDetailPage() {
 
   const renderModelsSection = () => {
     if (isCompatible) {
-      return (
+      const manualCatalog = (
         <CompatibleModelsSection
           providerStorageAlias={providerStorageAlias}
           providerDisplayAlias={providerDisplayAlias}
@@ -1205,6 +1208,35 @@ export default function ProviderDetailPage() {
           isAnthropic={isAnthropicCompatible}
         />
       );
+      if (!isHostedColab) return manualCatalog;
+      const legacyRows = getProviderCustomModelRows({ customModels, modelAliases, providerAlias: providerStorageAlias });
+      const hostedRows = getProviderCustomModelRows({
+        customModels, providerAlias: COLAB_PROVIDER_ALIAS, includeLegacyAliases: false,
+      });
+      const visibleModels = new Map([...legacyRows, ...hostedRows].map(model => [model.id, model]));
+      return <div className="space-y-4">
+        <Card padding="sm">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold">Modèles du relais Colab</h2>
+              <p className="mt-1 text-sm text-text-muted">La session Colab sert un modèle à la fois.</p>
+            </div>
+            <Link href="/dashboard/hosted-models" className="text-sm font-medium text-primary hover:underline">
+              Ouvrir Modèles hébergés
+            </Link>
+          </div>
+          {!!visibleModels.size && <ul className="mt-3 divide-y divide-border-subtle">
+            {Array.from(visibleModels.values()).map(model => <li key={model.id} className="py-2">
+              <div className="text-sm">{model.name || model.id}</div>
+              <code className="break-all text-xs text-text-muted">{COLAB_PROVIDER_ALIAS}/{model.id}</code>
+            </li>)}
+          </ul>}
+        </Card>
+        <details className="space-y-3">
+          <summary className="cursor-pointer text-sm text-text-muted">Gestion manuelle des routes</summary>
+          {manualCatalog}
+        </details>
+      </div>;
     }
     // Combine hardcoded models with Kilo free models (deduplicated)
     // Exclude non-llm models (embedding, tts, etc.) — they have dedicated pages under media-providers

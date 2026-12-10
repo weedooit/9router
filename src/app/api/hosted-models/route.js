@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { cookies } from "next/headers";
 import { addCustomModel, getCustomModels } from "@/models";
 import { verifyDashboardAuthToken } from "@/lib/auth/dashboardSession";
+import { COLAB_PROVIDER_ALIAS } from "@/shared/constants/hostedModels";
 import { getInternalHeaders } from "../models/test/ping";
 
 export const runtime = "nodejs";
@@ -44,8 +45,8 @@ function unavailable() {
 
 async function registerModel(model) {
   const entries = await getCustomModels();
-  if (entries.some(entry => entry.providerAlias === "colab-gpu" && entry.id === model.id && entry.type === "llm")) return;
-  await addCustomModel({ providerAlias: "colab-gpu", id: model.id, name: model.name,
+  if (entries.some(entry => entry.providerAlias === COLAB_PROVIDER_ALIAS && entry.id === model.id && entry.type === "llm")) return;
+  await addCustomModel({ providerAlias: COLAB_PROVIDER_ALIAS, id: model.id, name: model.name,
     caps: { tools: model.tools === true, vision: false } });
 }
 
@@ -63,7 +64,7 @@ async function testModel(data, signal) {
       !data.prompt.trim() || data.prompt.length > 4000) {
     return send({ error: "Message ou modèle invalide." }, 400);
   }
-  const model = "colab-gpu/" + data.id;
+  const model = COLAB_PROVIDER_ALIAS + "/" + data.id;
   const status = await controller({ action: "status" });
   if (status.data?.active?.route !== model || status.data?.operation?.running) {
     return send({ error: "Ce modèle doit être actif pour lancer le test." }, 409);
