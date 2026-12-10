@@ -33,6 +33,17 @@ describe("hosted Colab catalog", () => {
     });
   });
 
+  it("advertises only supported Strata reasoning tiers to discovery clients", () => {
+    const [result] = withHostedMetadata([upstream], {
+      models: [{ ...profile, engine: "strata", effort: "low" }],
+    }, null);
+    expect(result.capabilities).toMatchObject({
+      reasoning: true, effort_tiers: ["none", "low", "high", "xhigh"],
+    });
+    const [ordinary] = withHostedMetadata([upstream], { models: [profile] }, null);
+    expect(ordinary.capabilities).not.toHaveProperty("effort_tiers");
+  });
+
   it("suppresses guesses when the controller is unavailable and keeps other providers untouched", () => {
     const other = { id: "other/model", context_length: 1000000 };
     const [hosted, unchanged] = withHostedMetadata([upstream, other], null, null);

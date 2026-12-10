@@ -9,6 +9,8 @@ import {
 } from "../services/auth.js";
 import { handleAntigravityQuotaError, clearAntigravityStrikes } from "../services/antigravityQuota.js";
 import { getSettings } from "@/lib/localDb";
+import { queryHostedController } from "@/lib/hostedModels";
+import { COLAB_PROVIDER_ALIAS, STRATA_EFFORT_TIERS } from "@/shared/constants/hostedModels";
 import { getModelInfo, getComboModels } from "../services/model.js";
 import { handleChatCore } from "open-sse/handlers/chatCore.js";
 import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
@@ -264,6 +266,13 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   }
 
   const { provider, model } = modelInfo;
+  let strataEffort;
+  if (modelStr.startsWith(COLAB_PROVIDER_ALIAS + "/") && STRATA_EFFORT_TIERS.includes(body.reasoning_effort)) {
+    const catalog = await queryHostedController({ action: "catalog" }, 1800).catch(() => null);
+    if (catalog?.data?.models?.some(entry => entry.route === modelStr && entry.engine === "strata")) {
+      strataEffort = body.reasoning_effort;
+    }
+  }
 
   // Routing shown in the unified "▶" line (client model → provider/model)
 
@@ -340,6 +349,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       pxpipeTransform: chatSettings.pxpipeEnabled ? await getPxpipeTransform() : null,
       onPxpipeEvent: appendPxpipeEvent,
       providerThinking,
+      strataEffort,
       // Per-provider user overrides (custom headers / connect timeout) from settings
       providerOverrides: (chatSettings.providerOverrides || {})[provider] || null,
       // Detect source format by endpoint + body

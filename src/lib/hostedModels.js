@@ -1,6 +1,6 @@
 import { connect } from "node:net";
 import { join } from "node:path";
-import { COLAB_PROVIDER_ALIAS } from "@/shared/constants/hostedModels";
+import { COLAB_PROVIDER_ALIAS, STRATA_EFFORT_TIERS } from "@/shared/constants/hostedModels";
 
 const prefix = COLAB_PROVIDER_ALIAS + "/";
 const controllerSocket = process.env.HOSTED_MODELS_SOCKET || join(process.env.DATA_DIR || "/app/data", "hosted-models/control.sock");
@@ -57,6 +57,7 @@ export function withHostedMetadata(models, catalog, running) {
         tools,
         tool_calling: tools,
         vision: false,
+        ...(profile?.engine === "strata" && { reasoning: true, effort_tiers: STRATA_EFFORT_TIERS }),
         ...(limitsKnown && { contextWindow: context, maxOutput: output }),
       },
       hosted: {

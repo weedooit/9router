@@ -52,6 +52,9 @@ doit reconnaître l’architecture et la quantification de la variante.
 Dans **Modifier le profil**, règle **Réflexion Strata**. Ce niveau
 s’applique par défaut aux requêtes après **Appliquer les réglages** ou
 **Démarrer**. Les tokens de réflexion comptent dans la limite de sortie.
+Après une actualisation du catalogue OpenCode, les variantes Strata
+`none`, `low`, `high` et `xhigh` permettent de choisir le niveau pour
+une requête. Sans variante explicite, Strata utilise le niveau du profil.
 
 ## Recette
 
