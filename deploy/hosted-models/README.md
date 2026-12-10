@@ -60,29 +60,28 @@ Clique sur **Mesurer les performances** après avoir appliqué le contexte.
 Le benchmark se fait en local sur la VM et enregistre la médiane de trois
 essais à 2 048 tokens d’entrée, ainsi que le pic de VRAM échantillonné pendant
 ces essais. Utilise **Tester en streaming** pour vérifier séparément 9Router.
-Le guide HP explique le parcours Windows.
 
-## Synchroniser OpenCode sur Windows
+## Connecter OpenCode sur Windows, macOS ou Linux
 
-Place les deux fichiers du dossier [opencode](opencode) ensemble. Dans
-PowerShell, ouvre le dossier de ton projet et rends ta clé 9Router existante
-disponible dans `WEEDOO_9ROUTER_API_KEY`. Depuis le projet, lance le script
-avec son chemin réel.
+Dans **Modèles hébergés**, ouvre **Configuration OpenCode** et ajoute les
+entrées `plugins` et `providers.weedoo9router` à ton `opencode.jsonc`
+global ou à celui de ton projet. Garde les autres entrées de ta configuration.
+Si tu utilisais l’ancien script, retire son fichier généré `.opencode/opencode.jsonc`
+et les déclarations statiques des modèles Colab de `providers.weedoo9router.models`.
+Les limites déclarées localement ont priorité sur celles du catalogue.
 
-```powershell
-& "$env:USERPROFILE\Downloads\Sync-WeedooColab.ps1" -Launch
-```
+Ouvre OpenCode 2, utilise **/connect → Weedoo 9Router** et saisis ta clé 9Router.
+Chaque machine enregistre sa propre connexion. Les MCP locaux, la compaction
+et les limites de sortie d’outils se règlent dans ta configuration OpenCode.
+L’extension `opencode-models-discovery` découvre les modèles auprès de
+`/v1/models`. Après un changement sur Colab, utilise
+`/models-discovery-refresh` dans OpenCode pour actualiser le catalogue.
 
-Le script récupère les profils autorisés par la clé dans `/v1/models`,
-écrit un complément local `.opencode/opencode.jsonc` et ouvre OpenCode.
-Il conserve les réglages globaux et ceux d’`opencode.jsonc` à la racine
-du projet. Il refuse d’écraser un fichier personnalisé dans `.opencode`.
-Relance le script après un changement de modèle ou de contexte sur Colab.
-
-Dans OpenCode, `/deepseek-lecture Résume README.md` sélectionne DeepSeek
-et l’agent **DeepSeek Lecture**. Les permissions de cet agent autorisent
-la lecture et la recherche dans le projet. Démarre DeepSeek dans
-**Modèles hébergés** avant d’utiliser la commande.
+Pour partager l’agent **DeepSeek Lecture**, place
+[`deepseek-lecture.md`](opencode/deepseek-lecture.md) dans
+`.opencode/agents/` du projet. Démarre DeepSeek dans **Modèles hébergés**,
+puis sélectionne l’agent **DeepSeek Lecture** dans OpenCode. Il utilise
+`read`, `glob` et `grep`.
 
 Le catalogue distingue le contexte **actif**, relevé auprès du moteur,
 du contexte **configuré** pour un modèle arrêté. Dans **Réglages et détails**,

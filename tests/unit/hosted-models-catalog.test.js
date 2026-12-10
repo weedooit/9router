@@ -15,7 +15,9 @@ describe("hosted Colab catalog", () => {
     }, { route, context: 262144 });
     expect(result).toMatchObject({
       name: "DeepSeek Demo", context_length: 262144, max_input_tokens: 258048,
-      max_completion_tokens: 4096, capabilities: { tools: true, vision: false },
+      max_completion_tokens: 4096, max_output_tokens: 4096,
+      input_modalities: ["text"], output_modalities: ["text"],
+      capabilities: { tools: true, tool_calling: true, vision: false },
       hosted: { context_source: "active", active: true, tools_verified: true },
     });
   });
@@ -25,7 +27,8 @@ describe("hosted Colab catalog", () => {
       models: [{ ...profile, tools: false }], output_limit: { id: "another", output: 256 },
     }, { route: "colab-gpu/another", context: 8192 });
     expect(result).toMatchObject({
-      context_length: 65536, max_completion_tokens: 4096, capabilities: { tools: false },
+      context_length: 65536, max_completion_tokens: 4096, max_output_tokens: 4096,
+      capabilities: { tools: false, tool_calling: false },
       hosted: { context_source: "configured", active: false, tools_verified: false },
     });
   });
@@ -35,6 +38,8 @@ describe("hosted Colab catalog", () => {
     const [hosted, unchanged] = withHostedMetadata([upstream, other], null, null);
     expect(hosted).not.toHaveProperty("context_length");
     expect(hosted).not.toHaveProperty("max_completion_tokens");
+    expect(hosted.max_output_tokens).toBeNull();
+    expect(hosted.capabilities.tool_calling).toBe(false);
     expect(hosted.capabilities.tools).toBe(false);
     expect(hosted.hosted.context_source).toBe("unknown");
     expect(unchanged).toBe(other);

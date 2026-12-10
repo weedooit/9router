@@ -38,7 +38,10 @@ export function withHostedMetadata(models, catalog, running) {
     const limitsKnown = Number.isSafeInteger(context) && Number.isSafeInteger(output) &&
       output > 0 && output < context;
     const tools = profile?.tools === true;
-    const { context_length, max_completion_tokens, max_input_tokens, capabilities, thinking_levels, ...base } = model;
+    const {
+      context_length, max_completion_tokens, max_input_tokens, max_output_tokens,
+      capabilities, thinking_levels, ...base
+    } = model;
     return {
       ...base,
       ...(profile?.name && { name: profile.name }),
@@ -47,8 +50,12 @@ export function withHostedMetadata(models, catalog, running) {
         max_input_tokens: context - output,
         max_completion_tokens: output,
       }),
+      max_output_tokens: limitsKnown ? output : null,
+      input_modalities: ["text"],
+      output_modalities: ["text"],
       capabilities: {
         tools,
+        tool_calling: tools,
         vision: false,
         ...(limitsKnown && { contextWindow: context, maxOutput: output }),
       },
