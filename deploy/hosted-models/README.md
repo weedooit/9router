@@ -49,6 +49,10 @@ le SHA-256 de chaque fichier avant sauvegarde sur Drive. Le profil
 démarre sur le L4 standard avec Strata et un cache KV Q4_0. Strata
 doit reconnaître l’architecture et la quantification de la variante.
 
+Dans **Modifier le profil**, règle **Réflexion Strata**. Ce niveau
+s’applique par défaut aux requêtes après **Appliquer les réglages** ou
+**Démarrer**. Les tokens de réflexion comptent dans la limite de sortie.
+
 ## Recette
 
 1. Vérifier le L4 actif et le contexte effectif du profil existant.

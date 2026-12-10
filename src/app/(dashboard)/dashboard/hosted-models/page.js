@@ -10,7 +10,7 @@ import ManualConfigModal from "@/shared/components/ManualConfigModal";
 import Modal from "@/shared/components/Modal";
 import Select from "@/shared/components/Select";
 import { COLAB_PROVIDER_ALIAS, COLAB_PROVIDER_NAME } from "@/shared/constants/hostedModels";
-import ProfileEditor from "./ProfileEditor";
+import ProfileEditor, { strataEffortLabels } from "./ProfileEditor";
 import Exl3Import from "./Exl3Import";
 
 const endpoint = "/api/hosted-models";
@@ -248,6 +248,8 @@ function ModelCard({ model, active, busy, act, chooseTest, edit }) {
         <div>Révision · {model.revision || "—"}</div>
         <div>Poids · {labels(model.size ? Math.round(model.size / 1024 ** 2) : null, " Mio")}</div>
         <div>Cache KV · {chosenCache || "réglage du profil"}</div>
+        {model.effort && <div>Réflexion Strata · {strataEffortLabels[model.effort]}
+          {ready && active.effort !== model.effort && " · à appliquer"}</div>}
         <div>Appels d’outils · {model.tools ? "validés pour ce profil" : "non vérifiés"}</div>
       </dl>
       <div className="mt-3 flex flex-wrap gap-2">

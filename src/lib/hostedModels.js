@@ -76,7 +76,7 @@ async function readColabRuntime() {
     return response.ok ? response.json() : null;
   };
   const [models, slots] = await Promise.all([read("/v1/models"), read("/slots")]);
-  const id = models?.data?.[0]?.id;
+  const id = models?.data?.find(item => item.alias_of)?.id ?? models?.data?.[0]?.id;
   const context = slots?.length === 1 ? slots[0].n_ctx : null;
   return typeof id === "string" && Number.isSafeInteger(context)
     ? { route: id.startsWith(prefix) ? id : prefix + id, context }

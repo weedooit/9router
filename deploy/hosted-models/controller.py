@@ -65,6 +65,9 @@ def read_status(job):
                 limit.get("context", active["context"]) == active["context"] and
                 type(output_limit) is int and 0 < output_limit < active["context"]):
             active["output"] = output_limit
+            effort = limit.get("effort")
+            if effort in ("off", "low", "high", "xhigh"):
+                active["effort"] = effort
     return {"models": models, "active": active, "allocated": "[weedoo-qwen4-l4]" in output,
             "operation": public_job(job), "googleConnected": (STATE / "google-adc.json").is_file()}
 

@@ -9,6 +9,10 @@ import Select from "@/shared/components/Select";
 const gpus = ["L4", "T4", "G4", "A100", "H100"];
 const highMemory = new Set(["T4", "A100", "H100"]);
 const cacheOptions = ["q4_0", "q8_0", "f16"].map(value => ({ value, label: value }));
+export const strataEffortLabels = {
+  off: "Désactivée", low: "Faible", high: "Élevée", xhigh: "Très élevée",
+};
+const strataEffortOptions = Object.entries(strataEffortLabels).map(([value, label]) => ({ value, label }));
 const formatter = new Intl.NumberFormat("fr-FR");
 const options = values => values.map(value => ({ value, label: value }));
 
@@ -21,6 +25,7 @@ export default function ProfileEditor({ model, close, save }) {
   const [name, setName] = useState(model.name);
   const [gpu, setGpu] = useState(model.gpu || "L4");
   const [high, setHigh] = useState(model.high_memory ?? false);
+  const [effort, setEffort] = useState(model.effort ?? "high");
   const [settings, setSettings] = useState(() => model.contexts.map(context => ({
     context, cache: model.settings?.[context]?.cache ?? (model.legacy ? "legacy" : "q8_0"),
     output: model.settings?.[context]?.output ?? 4096, key: String(context),
@@ -40,6 +45,7 @@ export default function ProfileEditor({ model, close, save }) {
     setError("");
     try {
       await save({ action: "edit", id: model.id, name, gpu, high_memory: high,
+        ...(strata && { effort }),
         context: Number(selected?.context), settings: settings.map(({ context, cache, output }) => ({
           context: Number(context), cache, output: Number(output),
         })) });
@@ -64,6 +70,8 @@ export default function ProfileEditor({ model, close, save }) {
           onChange={e => setHigh(e.target.value === "high")}
           options={[{ value: "standard", label: "Standard" }, ...(highMemory.has(gpu) ? [{ value: "high", label: "Haute RAM" }] : [])]} />
       </div>
+      {strata && <Select label="Réflexion Strata" aria-label="Réflexion Strata"
+        value={effort} onChange={e => setEffort(e.target.value)} options={strataEffortOptions} />}
       <p className="break-all text-xs text-text-muted">{model.route} · {model.file}</p>
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-semibold">Contextes et sortie</h3>
