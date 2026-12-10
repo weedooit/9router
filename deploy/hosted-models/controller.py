@@ -17,6 +17,13 @@ OPERATOR = Path.home() / ".local/bin/weedoo-qwen4"
 MODEL_ID = re.compile(r"[a-z0-9][a-z0-9._:-]{0,79}", re.ASCII)
 ENDPOINT = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,127}", re.ASCII)
 GOOGLE_URL = re.compile(r"https://accounts\.google\.com/o/oauth2/[^\s\"'<>]+")
+STAGES = {
+    "session": "Connexion à Colab", "drive": "Connexion à Google Drive",
+    "runtime": "Préparation du moteur", "download": "Téléchargement depuis Hugging Face",
+    "save": "Copie sur Google Drive", "restore": "Copie de Drive vers Colab",
+    "verify": "Vérification de l’intégrité du fichier", "load": "Chargement sur le GPU",
+    "route": "Test de la route 9Router",
+}
 LOCK = threading.Lock()
 STATUS_LOCK = threading.Lock()
 JOB = None
@@ -74,10 +81,11 @@ def status(force=False):
 
 
 def public_job(job):
-    return {key: job[key] for key in ("running", "label", "message", "authorization", "failed") if key in job}
+    return {key: job[key] for key in ("running", "label", "message", "authorization", "failed",
+                                     "target", "progress") if key in job}
 
 
-def start_job(action, args, payload, previous):
+def start_job(action, args, payload, previous, target=None):
     global JOB
     labels = {"start": "Démarrage du modèle", "stop": "Arrêt du L4",
               "stop-all": "Arrêt des sessions Colab", "benchmark": "Benchmark Colab"}
@@ -88,6 +96,10 @@ def start_job(action, args, payload, previous):
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    env=os.environ | {"PYTHONUNBUFFERED": "1"}, start_new_session=True)
         JOB = {"running": True, "label": labels[action], "process": process, "previous": previous}
+        if target:
+            JOB["target"] = target
+        if action == "start":
+            JOB["progress"] = {"stage": "session", "label": STAGES["session"]}
         if payload is not None:
             try:
                 process.stdin.write(json.dumps(payload))
@@ -95,6 +107,35 @@ def start_job(action, args, payload, previous):
             except BrokenPipeError:
                 pass
         threading.Thread(target=follow_job, args=(process, action), daemon=True).start()
+
+
+def startup_progress(line):
+    marker = "Progression Colab : "
+    if line.startswith(marker):
+        try:
+            record = json.loads(line.removeprefix(marker))
+        except ValueError:
+            return None
+        if not isinstance(record, dict) or not isinstance(record.get("stage"), str):
+            return None
+        stage, done, total = record["stage"], record.get("done"), record.get("total")
+        if stage not in STAGES:
+            return None
+        result = {"stage": stage, "label": STAGES[stage]}
+        if type(done) is int and type(total) is int and 0 <= done <= total and total > 0:
+            result.update(done=done, total=total)
+        return result
+    # The previously installed operator still reports these milestones.
+    prefixes = {
+        "Préparation de la session Colab": "session",
+        "Connexion à Google Drive": "drive",
+        "Vérification des poids": "verify",
+        "Téléchargement Hugging Face": "download",
+        "Démarrage du moteur": "load",
+        "Vérification 9Router": "route",
+    }
+    stage = next((value for prefix, value in prefixes.items() if line.startswith(prefix)), None)
+    return {"stage": stage, "label": STAGES[stage]} if stage else None
 
 
 def follow_job(process, action):
@@ -117,9 +158,12 @@ def follow_job(process, action):
         for line in process.stdout:
             url = GOOGLE_URL.search(line)
             match = next((message for prefix, message in messages.items() if line.startswith(prefix)), None)
+            progress = startup_progress(line) if action == "start" else None
             with LOCK:
                 if match:
                     JOB["message"] = match
+                if progress:
+                    JOB["progress"] = progress
                 if action == "start" and url:
                     JOB["authorization"] = url.group()
     code = process.wait()
@@ -175,7 +219,7 @@ def mutate(data):
                 return result
             if result["status"] == "blocked":
                 raise ValueError(" ".join(result["messages"]))
-        start_job(action, args, None, previous)
+        start_job(action, args, None, previous, target=model["name"])
     elif action == "stop" and data.get("confirmed") is True:
         start_job(action, [], None, previous)
     elif action == "stop-all":

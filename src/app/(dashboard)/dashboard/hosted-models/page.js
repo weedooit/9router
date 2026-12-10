@@ -8,6 +8,7 @@ import Card from "@/shared/components/Card";
 import Input from "@/shared/components/Input";
 import Modal from "@/shared/components/Modal";
 import Select from "@/shared/components/Select";
+import { COLAB_PROVIDER_NAME } from "@/shared/constants/hostedModels";
 import ProfileEditor from "./ProfileEditor";
 
 const endpoint = "/api/hosted-models";
@@ -30,6 +31,38 @@ function post(data, signal) {
 
 function labels(value, unit = "") {
   return typeof value === "number" ? number.format(value) + unit : "—";
+}
+
+function StartupStatus({ operation, busy, resume }) {
+  if (!operation?.label || (!operation.running && !operation.failed)) return null;
+  const { progress, authorization, failed } = operation;
+  const label = authorization ? "Autorisation Google Drive requise"
+    : progress?.label || operation.message || operation.label;
+  const hasBytes = typeof progress?.done === "number" && progress.total > 0;
+  const percent = hasBytes ? Math.floor(progress.done * 100 / progress.total) : null;
+  const gigabytes = bytes => labels(Math.round(bytes / 10 ** 7) / 100, " Go");
+
+  return <Card padding="sm" role={failed ? "alert" : "status"}>
+    <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <h2 className="font-semibold">{failed ? "Opération interrompue" : label}</h2>
+      {hasBytes && !failed && !authorization && <span className="text-sm tabular-nums text-text-muted">
+        {gigabytes(progress.done)} / {gigabytes(progress.total)} · {percent} %
+      </span>}
+    </div>
+    {operation.target && <p className="mt-1 text-sm text-text-muted">{operation.target}</p>}
+    {operation.running && !authorization && <div role="progressbar" aria-label={label}
+      aria-valuenow={percent ?? undefined} className="mt-3 h-2 overflow-hidden rounded-full bg-surface-2">
+      <div className={"h-full rounded-full bg-primary" + (percent === null ? " w-1/3 motion-safe:animate-pulse" : "")}
+        style={percent === null ? undefined : { width: percent + "%" }} />
+    </div>}
+    {failed && <p className="mt-2 text-sm text-red-600 dark:text-red-300">
+      {progress?.label && <span>{progress.label}. </span>}{operation.message}
+    </p>}
+    {authorization && <div className="mt-3 flex flex-wrap items-center gap-3">
+      <a href={authorization} target="_blank" rel="noreferrer" className={linkStyle}>Autoriser Drive dans Google</a>
+      <Button variant="secondary" disabled={busy} onClick={resume}>Reprendre après l’autorisation</Button>
+    </div>}
+  </Card>;
 }
 
 function readSource(value) {
@@ -116,6 +149,7 @@ function ModelCard({ model, active, busy, act, chooseTest, edit }) {
   const chosenCache = model.settings?.[context]?.cache;
   const result = compatibility?.context === context && compatibility.cache === chosenCache &&
     compatibility.gpu === model.gpu ? compatibility.data : null;
+  const apply = () => act({ action: "start", id: model.id, context });
 
   async function check() {
     setChecking(true);
@@ -128,31 +162,25 @@ function ModelCard({ model, active, busy, act, chooseTest, edit }) {
     finally { setChecking(false); }
   }
 
-  return <Card role="article">
-    <div className="flex flex-wrap items-start justify-between gap-2">
-      <div>
-        <h3 className="text-base font-semibold">{model.name}</h3>
+  return <Card role="article" padding="sm">
+    <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3">
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-base font-semibold">{model.name}</h3>
+          {ready && <Badge variant="success" dot>Actif · {active.gpu || model.gpu || "Colab"}</Badge>}
+        </div>
         <p className="mt-1 break-all text-xs text-text-muted">{model.route}</p>
       </div>
-      <Badge variant={ready ? "success" : "default"} dot>{ready ? "Prêt · " + (active.gpu || model.gpu || "Colab") : "Dans le catalogue"}</Badge>
-    </div>
-    <p className="mt-3 text-sm">{ready ? "Contexte actif · " + labels(active.context, " tokens") : "Contexte par défaut · " + labels(model.context, " tokens")}</p>
-    <div className="mt-3 flex flex-wrap gap-2">
-      <Select aria-label={"Contexte pour " + model.name} value={context}
-        onChange={event => setSelection(Number(event.target.value))}
-        options={model.contexts.map(value => ({ value, label: labels(value, " tokens") }))} />
-      <Button disabled={busy || result?.status === "blocked"}
-        onClick={() => act({ action: "start", id: model.id, context })}>{ready ? "Appliquer le contexte" : "Démarrer sur le " + (model.gpu || "L4")}</Button>
-      <Button variant="secondary" icon="tune" disabled={busy} onClick={edit}>Modifier le profil</Button>
-      <Button variant="secondary" loading={checking} disabled={busy} onClick={check}>Vérifier la compatibilité</Button>
-      {ready && <Button variant="secondary" disabled={busy} onClick={() => chooseTest(model)}>Tester en streaming</Button>}
-      {ready && context === active.context && context >= 2176 && <Button variant="secondary" disabled={busy}
-        onClick={() => act({ action: "benchmark", id: model.id, context })}>Mesurer les performances</Button>}
-      <Button variant="secondary" onClick={async () => {
-        const config = opencode(model, ready ? active.context : model.context);
-        setSnippet(config);
-        await navigator.clipboard?.writeText(config).catch(() => {});
-      }}>Configuration OpenCode</Button>
+      <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+        <Select aria-label={"Contexte pour " + model.name} value={context} disabled={busy}
+          onChange={event => setSelection(Number(event.target.value))}
+          options={model.contexts.map(value => ({ value, label: labels(value, " tokens") }))} />
+        {ready && context === active.context
+          ? <Button disabled={busy} onClick={() => chooseTest(model)}>Tester en streaming</Button>
+          : <Button disabled={busy || result?.status === "blocked"} onClick={apply}>
+            {ready ? "Appliquer le contexte" : "Démarrer"}
+          </Button>}
+      </div>
     </div>
     {checkError && <p role="alert" className="mt-3 text-sm text-red-500">{checkError}</p>}
     {result && <Card.Section className="mt-3 text-sm" aria-live="polite">
@@ -166,27 +194,42 @@ function ModelCard({ model, active, busy, act, chooseTest, edit }) {
       </p>
       <p className="mt-1 text-text-muted">RAM disponible {labels(result.ram_available_mib, " Mio")} · disque libre {labels(result.disk_free_mib, " Mio")}</p>
     </Card.Section>}
-    {!!model.benchmarks?.length && <details className="mt-4">
-      <summary className="cursor-pointer text-sm font-medium">Résultats des benchmarks ({model.benchmarks.length})</summary>
-      <p className="mt-2 text-xs text-text-muted">Médiane de 3 essais de 2 048 tokens en entrée et jusqu’à 128 en sortie. Pic de VRAM échantillonné pendant l’inférence sur la VM.</p>
-      <div className="overflow-x-auto">
-        <table className="mt-2 w-full border-collapse text-left text-xs">
-          <thead className="text-text-muted"><tr>
-            {["Contexte", "GPU / cache", "1er token", "Tok/s", "Total", "Pic VRAM"].map(label => <th key={label} scope="col" className="px-2 py-1">{label}</th>)}
-          </tr></thead>
-          <tbody>{model.benchmarks.map(row => <tr key={row.timestamp + ":" + row.context} className="border-t border-border-subtle">
-            <td className="px-2 py-1">{labels(row.context)}</td><td className="px-2 py-1">{row.gpu} / {row.cache}</td>
-            <td className="px-2 py-1">{labels(row.first_ms, " ms")}</td>
-            <td className="px-2 py-1">{labels(row.tokens_per_second)}</td>
-            <td className="px-2 py-1">{labels(row.total_ms / 1000, " s")}</td>
-            <td className="px-2 py-1">{labels(row.peak_mib, " Mio")}</td>
-          </tr>)}</tbody>
-        </table>
+    <details className="mt-3 text-sm">
+      <summary className="cursor-pointer text-text-muted">Réglages et détails</summary>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button variant="secondary" icon="tune" disabled={busy} onClick={edit}>Modifier le profil</Button>
+        <Button variant="secondary" loading={checking} disabled={busy} onClick={check}>Vérifier la compatibilité</Button>
+        {ready && context === active.context && context >= 2176 && <Button variant="secondary" disabled={busy}
+          onClick={() => act({ action: "benchmark", id: model.id, context })}>Mesurer les performances</Button>}
+        <Button variant="secondary" onClick={async () => {
+          const config = opencode(model, ready ? active.context : model.context);
+          setSnippet(config);
+          await navigator.clipboard?.writeText(config).catch(() => {});
+        }}>Configuration OpenCode</Button>
+        {ready && context !== active.context && <Button variant="secondary" disabled={busy}
+          onClick={() => chooseTest(model)}>Tester le contexte actif</Button>}
+        {ready && context === active.context && <Button variant="secondary" disabled={busy || result?.status === "blocked"}
+          onClick={apply}>Appliquer les réglages</Button>}
       </div>
-    </details>}
-    {snippet && <textarea className="mt-3 w-full rounded-lg bg-surface-2 p-3 font-mono text-xs text-text-main" aria-label="Configuration OpenCode" rows={8} readOnly value={snippet} />}
-    <details className="mt-4 text-sm">
-      <summary className="cursor-pointer font-medium">Avancé</summary>
+      {!!model.benchmarks?.length && <details className="mt-4">
+        <summary className="cursor-pointer font-medium">Résultats des benchmarks ({model.benchmarks.length})</summary>
+        <p className="mt-2 text-xs text-text-muted">Médiane de 3 essais de 2 048 tokens en entrée et jusqu’à 128 en sortie. Pic de VRAM échantillonné pendant l’inférence sur la VM.</p>
+        <div className="overflow-x-auto">
+          <table className="mt-2 w-full border-collapse text-left text-xs">
+            <thead className="text-text-muted"><tr>
+              {["Contexte", "GPU / cache", "1er token", "Tok/s", "Total", "Pic VRAM"].map(label => <th key={label} scope="col" className="px-2 py-1">{label}</th>)}
+            </tr></thead>
+            <tbody>{model.benchmarks.map(row => <tr key={row.timestamp + ":" + row.context} className="border-t border-border-subtle">
+              <td className="px-2 py-1">{labels(row.context)}</td><td className="px-2 py-1">{row.gpu} / {row.cache}</td>
+              <td className="px-2 py-1">{labels(row.first_ms, " ms")}</td>
+              <td className="px-2 py-1">{labels(row.tokens_per_second)}</td>
+              <td className="px-2 py-1">{labels(row.total_ms / 1000, " s")}</td>
+              <td className="px-2 py-1">{labels(row.peak_mib, " Mio")}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </details>}
+      {snippet && <textarea className="mt-3 w-full rounded-lg bg-surface-2 p-3 font-mono text-xs text-text-main" aria-label="Configuration OpenCode" rows={8} readOnly value={snippet} />}
       <dl className="mt-2 grid gap-1 break-all text-text-muted">
         <div>Fichier · {model.file}</div>
         <div>Révision · {model.revision || "—"}</div>
@@ -225,14 +268,16 @@ export default function HostedModelsPage() {
     let disposed = false;
     let timer;
     const poll = async () => {
+      let running = false;
       try {
         const response = await request(endpoint);
         const data = await response.json();
+        running = data.operation?.running;
         if (!disposed) setState(data);
       } catch (cause) {
         if (!disposed) setError(cause.message);
       }
-      if (!disposed) timer = setTimeout(poll, 6500);
+      if (!disposed) timer = setTimeout(poll, running ? 2000 : 6500);
     };
     void poll();
     return () => { disposed = true; clearTimeout(timer); };
@@ -285,18 +330,20 @@ export default function HostedModelsPage() {
 
   const operation = state?.operation;
   const disabled = busy || operation?.running;
+  const isSwitching = operation?.running && ["load", "route"].includes(operation.progress?.stage);
   const sessions = metrics?.sessions;
   const activeModel = state?.models.find(model => model.route === state.active?.route);
+  const models = activeModel ? [activeModel, ...state.models.filter(model => model.id !== activeModel.id)] : state?.models;
   const machine = metrics?.vm;
 
-  return <div className="mx-auto max-w-6xl space-y-5 pb-8">
+  return <div className="mx-auto max-w-5xl space-y-4 pb-8">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 className="text-2xl font-semibold">Modèles hébergés</h1>
-        <p className="mt-1 text-sm text-text-muted">Déploie tes modèles sur Colab et utilise-les avec l’API 9Router.</p>
+        <p className="mt-1 text-sm text-text-muted">Un modèle à la fois, via le fournisseur <Link href="/dashboard/providers"
+          className="text-primary hover:underline">{COLAB_PROVIDER_NAME}</Link>.</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Link href="/dashboard/providers" className={linkStyle}>Connecter un serveur</Link>
         <Button disabled={!state || disabled}
           onClick={() => setShowAdd(value => !value)}>{showAdd ? "Fermer l’ajout" : "Ajouter un modèle"}</Button>
       </div>
@@ -305,45 +352,44 @@ export default function HostedModelsPage() {
     {notice && <p role="status" className="rounded-lg bg-emerald-500/10 p-3 text-sm">{notice}</p>}
     {!state && !error && <p role="status">Lecture de l’état Colab…</p>}
     {state?.googleConnected === false && <Card>Le compte Google du contrôleur VPS doit être autorisé avant de démarrer Colab.</Card>}
-    {operation?.label && <Card aria-live="polite">
-      <span className="font-medium">{operation.label}</span> {operation.message && <span>· {operation.message}</span>}
-      {operation.authorization && <div className="mt-2 flex flex-wrap gap-2">
-        <a href={operation.authorization} target="_blank" rel="noreferrer" className={linkStyle}>Autoriser Drive dans Google</a>
-        <Button variant="secondary" disabled={busy} onClick={() => act({ action: "resume" })}>Reprendre après l’autorisation</Button>
-      </div>}
-    </Card>}
+    <StartupStatus operation={operation} busy={busy} resume={() => act({ action: "resume" })} />
     {showAdd && <Card>
       <h2 className="font-semibold">Ajouter un modèle Hugging Face</h2>
       <p className="mt-1 text-sm text-text-muted">Un fichier GGUF texte public. L’ajout enregistre le profil avant tout démarrage.</p>
       <AddModel submit={act} busy={disabled} />
     </Card>}
-    {state && <Card>
+    {state && <Card padding="sm">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="font-semibold">Session Colab</h2>
-          <p className="mt-1 text-sm text-text-muted">{activeModel
-            ? activeModel.name + " · " + (state.active.gpu || activeModel.gpu || "Colab") + " actif · " + labels(state.active.context, " tokens")
+          <p className="mt-1 text-sm text-text-muted">{isSwitching ? "Changement de modèle en cours" : activeModel
+            ? (state.active.gpu || activeModel.gpu || "Colab") + " · " + labels(state.active.context, " tokens actifs")
             : state.allocated ? "VM Colab allouée · aucun modèle prêt" : "Aucun modèle actif"}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={measure}>Actualiser les mesures</Button>
           {state.allocated && <Button variant="secondary" disabled={disabled}
             onClick={() => setConfirmation({ action: "stop", confirmed: true })}>{state.active?.gpu && state.active.gpu !== "L4" ? "Arrêter la VM Colab" : "Arrêter le L4"}</Button>}
+        </div>
+      </div>
+      <details className="mt-3 text-sm">
+        <summary className="cursor-pointer text-text-muted">Mesures et sessions</summary>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={measure}>Actualiser les mesures</Button>
           {!!sessions?.length && <Button variant="secondary" disabled={disabled}
             onClick={() => setConfirmation({ action: "stop-all", endpoints: sessions.map(session => session.endpoint) })}>Arrêter toutes les sessions</Button>}
         </div>
-      </div>
-      {metrics && <div className="mt-3 grid gap-2 text-sm sm:grid-cols-3">
-        <div>Solde · {labels(metrics.account?.balance, " unités")}</div>
-        <div>Débit du compte · {labels(metrics.account?.rate_hourly, " unités/h")}</div>
-        <div>Sessions · {labels(metrics.account?.assignments)}</div>
-        <div>VRAM libre/total · {labels(machine?.vram_free_mib)} / {labels(machine?.vram_total_mib, " Mio")}</div>
-        <div>RAM disponible · {labels(machine?.ram_available_mib, " Mio")}</div>
-        <div>Disque libre · {labels(machine?.disk_free_mib, " Mio")}</div>
-        <div>Charge GPU · {labels(machine?.gpu_pct, " %")}</div>
-        <div>Température GPU · {labels(machine?.gpu_celsius, " °C")}</div>
-        <div>Mesuré à {new Date(metrics.sampled_at * 1000).toLocaleTimeString("fr-FR")}</div>
-      </div>}
+        {metrics && <div className="mt-3 grid gap-2 sm:grid-cols-3">
+          <div>Solde · {labels(metrics.account?.balance, " unités")}</div>
+          <div>Débit du compte · {labels(metrics.account?.rate_hourly, " unités/h")}</div>
+          <div>Sessions · {labels(metrics.account?.assignments)}</div>
+          <div>VRAM libre/total · {labels(machine?.vram_free_mib)} / {labels(machine?.vram_total_mib, " Mio")}</div>
+          <div>RAM disponible · {labels(machine?.ram_available_mib, " Mio")}</div>
+          <div>Disque libre · {labels(machine?.disk_free_mib, " Mio")}</div>
+          <div>Charge GPU · {labels(machine?.gpu_pct, " %")}</div>
+          <div>Température GPU · {labels(machine?.gpu_celsius, " °C")}</div>
+          <div>Mesuré à {new Date(metrics.sampled_at * 1000).toLocaleTimeString("fr-FR")}</div>
+        </div>}
+      </details>
     </Card>}
     {editing && <ProfileEditor model={editing} close={() => setEditing(null)} save={saveProfile} />}
     <Modal isOpen={Boolean(confirmation)} onClose={() => setConfirmation(null)}
@@ -368,10 +414,10 @@ export default function HostedModelsPage() {
       </form>
       {(testing || answer) && <p className="mt-3 whitespace-pre-wrap text-sm" aria-live="polite">{answer || "En attente de la réponse…"}</p>}
     </Card>}
-    {!!state?.models.length && <section className="space-y-3">
+    {!!models?.length && <section className="space-y-3">
       <h2 className="text-lg font-semibold">Catalogue Colab</h2>
-      <div className="grid gap-3 lg:grid-cols-2">
-        {state.models.map(model => <ModelCard key={model.id} model={model} active={state.active} busy={disabled} act={act} edit={() => setEditing(model)}
+      <div className="grid gap-2">
+        {models.map(model => <ModelCard key={model.id} model={model} active={isSwitching ? null : state.active} busy={disabled} act={act} edit={() => setEditing(model)}
           chooseTest={model => { setAnswer(""); setTestModel(model); }} />)}
       </div>
     </section>}
